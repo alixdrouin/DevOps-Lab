@@ -8,7 +8,10 @@ const registrationSchema = new mongoose.Schema({
     enum: ['Confirmed', 'CancelledByLearner', 'CancelledByTutor', 'Completed', 'Disputed'],
     default: 'Confirmed'
   },
-  registeredAt: { type: Date, default: Date.now }
+  registeredAt: { type: Date, default: Date.now },
+  cancelledAt: { type: Date },
+  // SHA-256 of the cancel link token sent by email (the raw token is never stored)
+  cancelTokenHash: { type: String, select: false }
 })
 
 registrationSchema.index(
@@ -16,4 +19,4 @@ registrationSchema.index(
   { unique: true, partialFilterExpression: { status: 'Confirmed' } }
 )
 
-export default mongoose.model('Registration', registrationSchema)
+export default mongoose.models.Registration || mongoose.model('Registration', registrationSchema)

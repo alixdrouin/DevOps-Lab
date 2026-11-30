@@ -1,0 +1,474 @@
+{
+  "info": {
+    "name": "StudyMatch - Sessions, registrations & tutor profile",
+    "description": "Before running: `node --env-file=.env src/seed.js`, paste the printed ids into the collection variables, then start the server. Run the folders in order (Collection Runner works too). Re-run the seed before each full run.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "tutorId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "aliceId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "strangerId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "sessionId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "fullSessionId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "physicsSessionId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "cancelLink",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. See upcoming sessions",
+      "item": [
+        {
+          "name": "1.1 List upcoming sessions (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json().sessions;",
+                  "pm.test('Sorted by date (soonest first)', () => {",
+                  "  const t = s.map(x => new Date(x.startsAt).getTime());",
+                  "  pm.expect(t).to.eql([...t].sort((a, b) => a - b));",
+                  "});",
+                  "pm.test('Past (Algebra) and cancelled (Chemistry) sessions are hidden', () => {",
+                  "  const subjects = s.map(x => x.subject);",
+                  "  pm.expect(subjects).to.not.include('Algebra');",
+                  "  pm.expect(subjects).to.not.include('Chemistry');",
+                  "});",
+                  "pm.test('Each session shows subject, date, time, tutor and remaining seats', () => {",
+                  "  s.forEach(x => pm.expect(x).to.include.all.keys('subject', 'date', 'startTime', 'endTime', 'tutor', 'remainingSeats', 'isFull'));",
+                  "  s.forEach(x => pm.expect(x.tutor.name).to.be.a('string'));",
+                  "});",
+                  "pm.test('Full session is marked (Statistics: isFull = true, 0 seat left)', () => {",
+                  "  const stats = s.find(x => x.subject === 'Statistics');",
+                  "  pm.expect(stats.isFull).to.eql(true);",
+                  "  pm.expect(stats.remainingSeats).to.eql(0);",
+                  "});",
+                  "pm.test('Meeting place/link is not public', () => pm.expect(pm.response.text()).to.not.include('Room B204'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. View a tutor's profile",
+      "item": [
+        {
+          "name": "2.1 Tutor profile (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const p = pm.response.json();",
+                  "pm.test('Shows name, year, major, bio and subjects', () => pm.expect(p).to.include.all.keys('name', 'year', 'major', 'bio', 'subjects'));",
+                  "pm.test('Lists the tutor upcoming sessions', () => {",
+                  "  pm.expect(p.upcomingSessions.length).to.be.above(0);",
+                  "  p.upcomingSessions.forEach(x => pm.expect(x.tutor.id).to.eql(pm.variables.get('tutorId')));",
+                  "});",
+                  "pm.test('No email / password', () => { pm.expect(p).to.not.have.property('email'); pm.expect(p).to.not.have.property('password'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/tutors/{{tutorId}}"
+          }
+        },
+        {
+          "name": "2.2 Invalid tutor id (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/tutors/abc"
+          }
+        },
+        {
+          "name": "2.3 Unknown tutor (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/tutors/64b7f0c2a1b2c3d4e5f6ffff"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Register + confirmation email",
+      "item": [
+        {
+          "name": "3.1 Register to Physics (201, email sent)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const b = pm.response.json();",
+                  "pm.test('One seat taken', () => pm.expect(b.seats.taken).to.eql(1));",
+                  "pm.test('Confirmation email sent (or printed in the server terminal without SMTP)', () => pm.expect(['sent', 'logged']).to.include(b.confirmationEmail));",
+                  "pm.test('Email contains a cancel link', () => pm.expect(b.cancelLink).to.include('/api/registrations/cancel/'));",
+                  "pm.collectionVariables.set('cancelLink', b.cancelLink);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{strangerId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{physicsSessionId}}/register"
+          }
+        },
+        {
+          "name": "3.2 Register twice (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 409', () => pm.response.to.have.status(409));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{strangerId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{physicsSessionId}}/register"
+          }
+        },
+        {
+          "name": "3.3 Register to a full session (409)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 409', () => pm.response.to.have.status(409));",
+                  "pm.test('Message says full', () => pm.expect(pm.response.json().message).to.include('full'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{strangerId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{fullSessionId}}/register"
+          }
+        },
+        {
+          "name": "3.4 Tutor registers to own session (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{tutorId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "3.5 Not logged in (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions/{{physicsSessionId}}/register"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Cancel my registration",
+      "item": [
+        {
+          "name": "4.1 My registrations before (Calculus listed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Calculus is in My registrations', () => pm.expect(pm.response.json().registrations.map(r => r.session.subject)).to.include('Calculus'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{aliceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/me/registrations"
+          }
+        },
+        {
+          "name": "4.2 Cancel Calculus (200, seat freed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Seat available again (1/5 taken, 4 remaining)', () => pm.expect(pm.response.json().seats).to.eql({ taken: 1, max: 5, remaining: 4 }));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{aliceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "4.3 My registrations after (Calculus gone)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Calculus no longer in My registrations', () => pm.expect(pm.response.json().registrations.map(r => r.session.subject)).to.not.include('Calculus'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{aliceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/me/registrations"
+          }
+        },
+        {
+          "name": "4.4 Cancel again (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "x-user-id",
+                "value": "{{aliceId}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "4.5 Not logged in (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "4.6 Email link: confirmation page (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Asks for confirmation', () => pm.expect(pm.response.text()).to.include('Cancel your registration?'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{cancelLink}}"
+          }
+        },
+        {
+          "name": "4.7 Email link: confirm cancellation (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Physics seat freed', () => pm.expect(pm.response.json().seats.taken).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{cancelLink}}"
+          }
+        },
+        {
+          "name": "4.8 Email link reused (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{cancelLink}}"
+          }
+        }
+      ]
+    }
+  ]
+}

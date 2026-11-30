@@ -6,7 +6,10 @@ const studentSchema = new mongoose.Schema({
   password: { type: String, required: true },
   year: { type: Number, required: true, min: 1, max: 5 },
   major: { type: String, required: true, trim: true },
-  academicLevel: { type: String }
+  academicLevel: { type: String },
+  // Public profile (tutor profile story)
+  bio: { type: String, trim: true, maxlength: 500, default: '' },
+  subjects: { type: [String], default: [] } // subjects the student masters
 }, { timestamps: true })
 
-export default mongoose.model('Student', studentSchema)
+export default mongoose.models.Student || mongoose.model('Student', studentSchema)

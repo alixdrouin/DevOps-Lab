@@ -1,5 +1,7 @@
+// Dev-only script: fills the database with test data for Postman.
+// Run: node --env-file=.env src/seed.js
 import mongoose from 'mongoose'
-import Student from './models/Student.js'
+import Student from './models/student.js'
 import StudySession from './models/StudySession.js'
 import Registration from './models/Registration.js'
 
@@ -10,33 +12,103 @@ await Registration.deleteMany({})
 await StudySession.deleteMany({})
 await Student.deleteMany({})
 
-const [tutor, alice, bob, carol, stranger] = await Student.insertMany([
-  { name: 'Tutor', email: 'tutor@test.fr', password: 'x', year: 4, major: 'Data' },
+const inDays = (n) => new Date(Date.now() + n * 24 * 3600 * 1000)
+
+const [tutor, alice, bob, carol, stranger, mariem] = await Student.insertMany([
+  {
+    name: 'Tutor',
+    email: 'tutor@test.fr',
+    password: 'x',
+    year: 4,
+    major: 'Data',
+    bio: '4th-year Data student, I love explaining maths step by step.',
+    subjects: ['Calculus', 'Statistics']
+  },
   { name: 'Alice', email: 'alice@test.fr', password: 'x', year: 3, major: 'Data' },
   { name: 'Bob', email: 'bob@test.fr', password: 'x', year: 2, major: 'Finance' },
   { name: 'Carol', email: 'carol@test.fr', password: 'x', year: 2, major: 'Cyber' },
-  { name: 'Stranger', email: 'stranger@test.fr', password: 'x', year: 1, major: 'Civil' }
+  { name: 'Stranger', email: 'stranger@test.fr', password: 'x', year: 1, major: 'Civil' },
+  {
+    name: 'Mariem',
+    email: 'mariem@test.fr',
+    password: 'x',
+    year: 5,
+    major: 'Physics',
+    bio: 'Physics tutor.',
+    subjects: ['Physics']
+  }
 ])
 
-const session = await StudySession.create({
-  tutor: tutor._id,
-  subject: 'Calculus',
-  topic: 'Derivatives',
-  date: new Date(Date.now() + 7 * 24 * 3600 * 1000),
-  startTime: '14:00',
-  endTime: '16:00',
-  capacity: 5
-})
+const [calculus, statistics, physics] = await StudySession.create([
+  // Upcoming, 2/5 seats taken
+  {
+    tutor: tutor._id,
+    subject: 'Calculus',
+    topic: 'Derivatives',
+    date: inDays(7),
+    startTime: '14:00',
+    endTime: '16:00',
+    capacity: 5,
+    meetingDetail: 'Room B204, ESILV'
+  },
+  // Upcoming and FULL (2/2)
+  {
+    tutor: tutor._id,
+    subject: 'Statistics',
+    topic: 'Hypothesis tests',
+    date: inDays(3),
+    startTime: '10:00',
+    endTime: '12:00',
+    capacity: 2,
+    meetingDetail: 'https://meet.example.com/stats'
+  },
+  // Upcoming, empty: used to test registration + email
+  {
+    tutor: mariem._id,
+    subject: 'Physics',
+    topic: 'Mechanics',
+    date: inDays(2),
+    startTime: '18:00',
+    endTime: '19:30',
+    capacity: 10,
+    meetingDetail: 'https://meet.example.com/physics'
+  },
+  // Past: must NOT be listed
+  {
+    tutor: tutor._id,
+    subject: 'Algebra',
+    date: inDays(-3),
+    startTime: '09:00',
+    endTime: '10:00',
+    capacity: 5
+  },
+  // Cancelled: must NOT be listed
+  {
+    tutor: mariem._id,
+    subject: 'Chemistry',
+    date: inDays(5),
+    startTime: '15:00',
+    endTime: '16:00',
+    capacity: 5,
+    status: 'Cancelled'
+  }
+])
 
 await Registration.insertMany([
-  { session: session._id, student: alice._id, status: 'Confirmed' },
-  { session: session._id, student: bob._id, status: 'Confirmed' },
-  { session: session._id, student: carol._id, status: 'CancelledByLearner' }
+  { session: calculus._id, student: alice._id, status: 'Confirmed' },
+  { session: calculus._id, student: bob._id, status: 'Confirmed' },
+  { session: calculus._id, student: carol._id, status: 'CancelledByLearner' },
+  { session: statistics._id, student: alice._id, status: 'Confirmed' },
+  { session: statistics._id, student: bob._id, status: 'Confirmed' }
 ])
 
-console.log({
+console.table({
   tutorId: String(tutor._id),
+  aliceId: String(alice._id),
   strangerId: String(stranger._id),
-  sessionId: String(session._id)
+  mariemId: String(mariem._id),
+  sessionId: String(calculus._id), // Calculus (STUD-13 + cancel)
+  fullSessionId: String(statistics._id), // Statistics, full
+  physicsSessionId: String(physics._id) // Physics, empty (register + email)
 })
 await mongoose.disconnect()
