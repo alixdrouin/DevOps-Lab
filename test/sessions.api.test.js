@@ -6,11 +6,12 @@ import Student from '../src/models/student.js'
 import StudySession from '../src/models/StudySession.js'
 import Registration from '../src/models/Registration.js'
 import { getTestEmails, clearTestEmails } from '../src/services/email.service.js'
+import { notifyRegistrationConfirmed } from '../src/services/bookings.service.js'
 
 const inDays = (n) => new Date(Date.now() + n * 24 * 3600 * 1000)
 
 let tutor, alice, bob, stranger
-let calculus, statistics, past, cancelled
+let calculus, statistics, past
 
 async function seed () {
   await Promise.all([Registration.deleteMany({}), StudySession.deleteMany({}), Student.deleteMany({})])
@@ -20,7 +21,7 @@ async function seed () {
     { name: 'Bob', email: 'bob@t.fr', password: 'x', year: 2, major: 'Finance' },
     { name: 'Stranger', email: 'stranger@t.fr', password: 'x', year: 1, major: 'Civil' }
   ])
-  ;[calculus, statistics, past, cancelled] = await StudySession.create([
+  ;[calculus, statistics, past] = await StudySession.create([
     { tutor: tutor._id, subject: 'Calculus', date: inDays(7), startTime: '14:00', endTime: '16:00', capacity: 5, meetingDetail: 'Room B204' },
     { tutor: tutor._id, subject: 'Statistics', date: inDays(3), startTime: '10:00', endTime: '12:00', capacity: 1, meetingDetail: 'https://meet.example.com/x' },
     { tutor: tutor._id, subject: 'Algebra', date: inDays(-3), startTime: '09:00', endTime: '10:00', capacity: 5 },
@@ -50,7 +51,7 @@ beforeEach(async () => {
   await seed()
 })
 
-describe('See upcoming sessions - GET /api/sessions (FR-10, FR-11, FR-12)', () => {
+describe('STUD-16 See upcoming sessions - GET /api/sessions (FR-10, FR-11, FR-12)', () => {
   it('lists upcoming sessions sorted by date, without past and cancelled ones', async () => {
     const res = await request(app).get('/api/sessions')
     expect(res.status).toBe(200)
@@ -83,12 +84,13 @@ describe('See upcoming sessions - GET /api/sessions (FR-10, FR-11, FR-12)', () =
   })
 })
 
-describe('Register + confirmation email - POST /api/sessions/:id/register (FR-14, FR-16)', () => {
-  it('registers the student and sends an email with subject, date, time, place, tutor and cancel link', async () => {
-    const res = await request(app).post(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(bob._id))
-    expect(res.status).toBe(201)
-    expect(res.body.seats).toEqual({ taken: 2, max: 5, remaining: 3 })
-    expect(res.body.confirmationEmail).toBe('test')
+describe('STUD-21 Registration confirmation email - notifyRegistrationConfirmed()', () => {
+  it('sends an email with subject, date, time, place or link, tutor name and cancel link', async () => {
+    // Simulates the registration route (STUD-14): the registration is created directly in the database
+    const registration = await Registration.create({ session: calculus._id, student: bob._id })
+
+    const { email, cancelLink } = await notifyRegistrationConfirmed(registration._id)
+    expect(email).toBe('test')
 
     const emails = getTestEmails()
     expect(emails).toHaveLength(1)
@@ -98,80 +100,31 @@ describe('Register + confirmation email - POST /api/sessions/:id/register (FR-14
     expect(emails[0].text).toContain('Time: 14:00 - 16:00')
     expect(emails[0].text).toContain('Place or link: Room B204')
     expect(emails[0].text).toContain('Tutor: Tutor')
-    expect(emails[0].text).toContain('/api/registrations/cancel/')
-    expect(emails[0].cancelLink).toBe(res.body.cancelLink)
+    expect(emails[0].text).toContain(cancelLink)
+    expect(cancelLink).toMatch(/\/api\/registrations\/cancel\/[a-f0-9]{64}$/)
   })
 
-  it('returns 401 when not logged in', async () => {
-    const res = await request(app).post(`/api/sessions/${calculus._id}/register`)
-    expect(res.status).toBe(401)
+  it('stores only a hash of the cancel token', async () => {
+    const registration = await Registration.create({ session: calculus._id, student: bob._id })
+    const { cancelLink } = await notifyRegistrationConfirmed(registration._id)
+    const token = cancelLink.split('/').pop()
+    const stored = await Registration.findById(registration._id).select('+cancelTokenHash').lean()
+    expect(stored.cancelTokenHash).toMatch(/^[a-f0-9]{64}$/)
+    expect(stored.cancelTokenHash).not.toBe(token)
   })
 
-  it('refuses a duplicate registration (409)', async () => {
-    const res = await request(app).post(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(alice._id))
-    expect(res.status).toBe(409)
+  it('rejects an unknown or cancelled registration (404) and an invalid id (400)', async () => {
+    await expect(notifyRegistrationConfirmed(new mongoose.Types.ObjectId())).rejects.toMatchObject({ status: 404 })
+    const gone = await Registration.create({ session: calculus._id, student: bob._id, status: 'CancelledByLearner' })
+    await expect(notifyRegistrationConfirmed(gone._id)).rejects.toMatchObject({ status: 404 })
+    await expect(notifyRegistrationConfirmed('abc')).rejects.toMatchObject({ status: 400 })
     expect(getTestEmails()).toHaveLength(0)
   })
 
-  it('refuses a full session (409)', async () => {
-    const res = await request(app).post(`/api/sessions/${statistics._id}/register`).set('x-user-id', String(bob._id))
-    expect(res.status).toBe(409)
-    expect(res.body.message).toMatch(/full/)
-  })
-
-  it('refuses the tutor own session (403), past (409) and cancelled (409) sessions', async () => {
-    const own = await request(app).post(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(tutor._id))
-    const old = await request(app).post(`/api/sessions/${past._id}/register`).set('x-user-id', String(bob._id))
-    const off = await request(app).post(`/api/sessions/${cancelled._id}/register`).set('x-user-id', String(bob._id))
-    expect([own.status, old.status, off.status]).toEqual([403, 409, 409])
-  })
-
-  it('returns 400 for an invalid id and 404 for an unknown session', async () => {
-    const bad = await request(app).post('/api/sessions/abc/register').set('x-user-id', String(bob._id))
-    const unknown = await request(app).post(`/api/sessions/${new mongoose.Types.ObjectId()}/register`).set('x-user-id', String(bob._id))
-    expect([bad.status, unknown.status]).toEqual([400, 404])
-  })
-})
-
-describe('Cancel my registration - DELETE /api/sessions/:id/register (FR-17)', () => {
-  it('cancels the registration, frees the seat and removes it from "My registrations"', async () => {
-    const before = await request(app).get('/api/me/registrations').set('x-user-id', String(alice._id))
-    expect(before.body.registrations.map((r) => r.session.subject)).toEqual(['Statistics', 'Calculus'])
-
-    const res = await request(app).delete(`/api/sessions/${statistics._id}/register`).set('x-user-id', String(alice._id))
-    expect(res.status).toBe(200)
-    expect(res.body.seats).toEqual({ taken: 0, max: 1, remaining: 1 })
-
-    const after = await request(app).get('/api/me/registrations').set('x-user-id', String(alice._id))
-    expect(after.body.registrations.map((r) => r.session.subject)).toEqual(['Calculus'])
-
-    // The freed seat can be taken by another student
-    const bobJoins = await request(app).post(`/api/sessions/${statistics._id}/register`).set('x-user-id', String(bob._id))
-    expect(bobJoins.status).toBe(201)
-
-    const reg = await Registration.findOne({ session: statistics._id, student: alice._id }).lean()
-    expect(reg.status).toBe('CancelledByLearner')
-  })
-
-  it('returns 404 when the student has no active registration', async () => {
-    const res = await request(app).delete(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(stranger._id))
-    expect(res.status).toBe(404)
-  })
-
-  it('returns 401 when not logged in', async () => {
-    const res = await request(app).delete(`/api/sessions/${calculus._id}/register`)
-    expect(res.status).toBe(401)
-  })
-
-  it('cannot cancel once the session has started (409)', async () => {
-    await Registration.create({ session: past._id, student: bob._id })
-    const res = await request(app).delete(`/api/sessions/${past._id}/register`).set('x-user-id', String(bob._id))
-    expect(res.status).toBe(409)
-  })
-
-  it('cancels from the email link: GET shows a confirmation page, POST cancels', async () => {
-    const reg = await request(app).post(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(bob._id))
-    const path = new URL(reg.body.cancelLink).pathname
+  it('cancel link: GET shows a confirmation page, POST cancels, a reused link is refused', async () => {
+    const registration = await Registration.create({ session: calculus._id, student: bob._id })
+    const { cancelLink } = await notifyRegistrationConfirmed(registration._id)
+    const path = new URL(cancelLink).pathname
 
     const page = await request(app).get(path)
     expect(page.status).toBe(200)
@@ -179,7 +132,8 @@ describe('Cancel my registration - DELETE /api/sessions/:id/register (FR-17)', (
 
     const done = await request(app).post(path).set('Accept', 'application/json')
     expect(done.status).toBe(200)
-    expect(done.body.seats.taken).toBe(1)
+    expect(done.body.seats).toEqual({ taken: 1, max: 5, remaining: 4 })
+    expect((await Registration.findById(registration._id).lean()).status).toBe('CancelledByLearner')
 
     const reused = await request(app).post(path).set('Accept', 'application/json')
     expect(reused.status).toBe(404)
@@ -191,7 +145,48 @@ describe('Cancel my registration - DELETE /api/sessions/:id/register (FR-17)', (
   })
 })
 
-describe("View a tutor's profile - GET /api/tutors/:id", () => {
+describe('STUD-15 Cancel my registration - DELETE /api/sessions/:id/register (FR-17)', () => {
+  it('cancels the registration and frees the seat for other students', async () => {
+    const res = await request(app).delete(`/api/sessions/${statistics._id}/register`).set('x-user-id', String(alice._id))
+    expect(res.status).toBe(200)
+    expect(res.body.seats).toEqual({ taken: 0, max: 1, remaining: 1 })
+
+    const reg = await Registration.findOne({ session: statistics._id, student: alice._id }).lean()
+    expect(reg.status).toBe('CancelledByLearner')
+
+    // The session is no longer full in the public list
+    const list = await request(app).get('/api/sessions')
+    expect(list.body.sessions.find((s) => s.subject === 'Statistics')).toMatchObject({ remainingSeats: 1, isFull: false })
+
+    // The freed seat can be taken by another student (the unique index only counts Confirmed)
+    await expect(Registration.create({ session: statistics._id, student: bob._id })).resolves.toBeTruthy()
+  })
+
+  it('the cancelled registration is no longer a Confirmed one (what "My registrations" lists)', async () => {
+    await request(app).delete(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(alice._id))
+    const confirmed = await Registration.find({ student: alice._id, status: 'Confirmed' }).lean()
+    expect(confirmed.map((r) => String(r.session))).toEqual([String(statistics._id)])
+  })
+
+  it('returns 404 when the student has no active registration', async () => {
+    const res = await request(app).delete(`/api/sessions/${calculus._id}/register`).set('x-user-id', String(stranger._id))
+    expect(res.status).toBe(404)
+  })
+
+  it('returns 401 when not logged in, 400 for an invalid session id', async () => {
+    const anonymous = await request(app).delete(`/api/sessions/${calculus._id}/register`)
+    const bad = await request(app).delete('/api/sessions/abc/register').set('x-user-id', String(alice._id))
+    expect([anonymous.status, bad.status]).toEqual([401, 400])
+  })
+
+  it('cannot cancel once the session has started (409)', async () => {
+    await Registration.create({ session: past._id, student: bob._id })
+    const res = await request(app).delete(`/api/sessions/${past._id}/register`).set('x-user-id', String(bob._id))
+    expect(res.status).toBe(409)
+  })
+})
+
+describe("STUD-18 View a tutor's profile - GET /api/tutors/:id", () => {
   it('shows name, year, major, bio, subjects and upcoming sessions only', async () => {
     const res = await request(app).get(`/api/tutors/${tutor._id}`)
     expect(res.status).toBe(200)

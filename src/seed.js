@@ -62,7 +62,7 @@ const [calculus, statistics, physics] = await StudySession.create([
     capacity: 2,
     meetingDetail: 'https://meet.example.com/stats'
   },
-  // Upcoming, empty: used to test registration + email
+  // Upcoming, 1/10 (Stranger): used for the confirmation email demo (STUD-21)
   {
     tutor: mariem._id,
     subject: 'Physics',
@@ -94,12 +94,13 @@ const [calculus, statistics, physics] = await StudySession.create([
   }
 ])
 
-await Registration.insertMany([
+const [, , , , , physicsRegistration] = await Registration.insertMany([
   { session: calculus._id, student: alice._id, status: 'Confirmed' },
   { session: calculus._id, student: bob._id, status: 'Confirmed' },
   { session: calculus._id, student: carol._id, status: 'CancelledByLearner' },
   { session: statistics._id, student: alice._id, status: 'Confirmed' },
-  { session: statistics._id, student: bob._id, status: 'Confirmed' }
+  { session: statistics._id, student: bob._id, status: 'Confirmed' },
+  { session: physics._id, student: stranger._id, status: 'Confirmed' }
 ])
 
 console.table({
@@ -109,6 +110,7 @@ console.table({
   mariemId: String(mariem._id),
   sessionId: String(calculus._id), // Calculus (STUD-13 + cancel)
   fullSessionId: String(statistics._id), // Statistics, full
-  physicsSessionId: String(physics._id) // Physics, empty (register + email)
+  physicsSessionId: String(physics._id), // Physics
+  physicsRegistrationId: String(physicsRegistration._id) // for src/scripts/send-test-email.js
 })
 await mongoose.disconnect()

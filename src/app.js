@@ -20,7 +20,7 @@ const app = express()
 // Allow Express to read JSON data sent by clients
 app.use(express.json())
 app.use('/api/sessions', registrationsRouter)
-// Upcoming sessions, register/cancel, my registrations, tutor profile
+// STUD-15, 16, 18, 21: upcoming sessions, cancel registration, tutor profile, email cancel link
 app.use(sessionsRouter)
 // Simple root + health endpoints
 app.get('/', (_req, res) => res.json({ ok: true, message: 'Hello from CI/CD demo' }))

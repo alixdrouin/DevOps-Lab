@@ -1,9 +1,7 @@
 import { listUpcomingSessions } from '../services/sessions.service.js'
 import { getTutorProfile } from '../services/tutors.service.js'
 import {
-  registerForSession,
   cancelRegistration,
-  listMyRegistrations,
   findRegistrationByCancelToken,
   cancelRegistrationByToken
 } from '../services/bookings.service.js'
@@ -15,31 +13,9 @@ export async function getUpcomingSessions (_req, res) {
   res.json({ count: sessions.length, sessions })
 }
 
-// POST /api/sessions/:id/register
-export async function postRegistration (req, res) {
-  const { registration, session, seats, cancelLink, email } = await registerForSession(req.params.id, req.user.id)
-  const body = {
-    message: 'Registration confirmed',
-    registrationId: registration._id,
-    sessionId: session._id,
-    subject: session.subject,
-    seats,
-    confirmationEmail: email
-  }
-  // Handy in dev/Postman to test the cancel link without a real mailbox
-  if (process.env.NODE_ENV !== 'production') body.cancelLink = cancelLink
-  res.status(201).json(body)
-}
-
 // DELETE /api/sessions/:id/register
 export async function deleteRegistration (req, res) {
   res.json(await cancelRegistration(req.params.id, req.user.id))
-}
-
-// GET /api/me/registrations
-export async function getMyRegistrations (req, res) {
-  const registrations = await listMyRegistrations(req.user.id)
-  res.json({ count: registrations.length, registrations })
 }
 
 // GET /api/tutors/:id

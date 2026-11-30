@@ -24,7 +24,7 @@ beforeEach(() => {
 })
 afterEach(() => { process.env = { ...originalEnv } })
 
-describe('Registration confirmation email', () => {
+describe('STUD-21 Registration confirmation email content', () => {
   it('contains subject, date, time, place or link, tutor name and cancel link', () => {
     const { subject, text } = buildRegistrationEmail(data)
     expect(subject).toContain('Calculus')
