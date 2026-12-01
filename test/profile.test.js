@@ -1,75 +1,136 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import request from 'supertest'
 import app from '../src/app.js'
 
-describe('STUD-9 - Fill My Profile API', () => {
-  const profile = {
-    name: 'Mariem',
-    year: 4,
-    major: 'Data Science and AI',
-    bio: 'Engineering student interested in AI.'
+describe('Profile CRUD API', () => {
+  let profileId
+
+  const profileData = {
+    name: 'Student Test',
+    year: 'A4',
+    major: 'Data Science',
+    bio: 'Engineering student'
   }
 
-  it('should create a student profile', async () => {
-    const res = await request(app)
-      .put('/api/profiles/1')
-      .send(profile)
+  beforeEach(async () => {
+    const response = await request(app)
+      .post('/api/profiles')
+      .send(profileData)
 
-    expect(res.status).toBe(201)
-    expect(res.body.name).toBe('Mariem')
-    expect(res.body.year).toBe(4)
-    expect(res.body.major).toBe('Data Science and AI')
-    expect(res.body.bio).toBe(profile.bio)
+    expect(response.status).toBe(201)
+    profileId = response.body.id
   })
 
-  it('should allow other users to view the profile', async () => {
-    const res = await request(app).get('/api/profiles/1')
+  // GET - List all profiles
+  it('should return all profiles', async () => {
+    const response = await request(app)
+      .get('/api/profiles')
 
-    expect(res.status).toBe(200)
-    expect(res.body.name).toBe('Mariem')
+    expect(response.status).toBe(200)
+    expect(Array.isArray(response.body)).toBe(true)
+    expect(response.body).toContainEqual({
+      id: profileId,
+      ...profileData
+    })
   })
 
-  it('should allow updating the profile', async () => {
-    const updatedProfile = {
-      ...profile,
-      bio: 'I am interested in Machine Learning.'
+  // GET - Existing profile
+  it('should return a profile by ID', async () => {
+    const response = await request(app)
+      .get(`/api/profiles/${profileId}`)
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({
+      id: profileId,
+      ...profileData
+    })
+  })
+
+  // GET - Non-existing profile
+  it('should return 404 for an unknown profile', async () => {
+    const response = await request(app)
+      .get('/api/profiles/999999')
+
+    expect(response.status).toBe(404)
+  })
+
+  // POST - Create profile
+  it('should create a new profile', async () => {
+    const response = await request(app)
+      .post('/api/profiles')
+      .send(profileData)
+
+    expect(response.status).toBe(201)
+    expect(response.body.id).toBeDefined()
+    expect(response.body.id).not.toBe(profileId)
+    expect(response.body.name).toBe(profileData.name)
+  })
+
+  // POST - Missing fields
+  it('should reject incomplete profile data', async () => {
+    const response = await request(app)
+      .post('/api/profiles')
+      .send({ name: 'Student Test' })
+
+    expect(response.status).toBe(400)
+  })
+
+  // PUT - Update profile
+  it('should update an existing profile', async () => {
+    const updatedData = {
+      ...profileData,
+      bio: 'Updated biography'
     }
 
-    const res = await request(app)
-      .put('/api/profiles/1')
-      .send(updatedProfile)
+    const response = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .send(updatedData)
 
-    expect(res.status).toBe(200)
-    expect(res.body.bio).toBe(updatedProfile.bio)
+    expect(response.status).toBe(200)
+    expect(response.body.bio).toBe('Updated biography')
 
-    const getRes = await request(app).get('/api/profiles/1')
-    expect(getRes.body.bio).toBe(updatedProfile.bio)
+    const check = await request(app)
+      .get(`/api/profiles/${profileId}`)
+
+    expect(check.body.bio).toBe('Updated biography')
   })
 
-  it('should reject missing required fields', async () => {
-    const res = await request(app)
-      .put('/api/profiles/2')
-      .send({ name: 'Student' })
+  // PUT - Non-existing profile
+  it('should return 404 when updating an unknown profile', async () => {
+    const response = await request(app)
+      .put('/api/profiles/999999')
+      .send(profileData)
 
-    expect(res.status).toBe(400)
+    expect(response.status).toBe(404)
   })
 
-  it('should return 404 for a nonexistent profile', async () => {
-    const res = await request(app).get('/api/profiles/999')
+  // PUT - Missing fields
+  it('should reject incomplete update data', async () => {
+    const response = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .send({ name: 'Student Test' })
 
-    expect(res.status).toBe(404)
+    expect(response.status).toBe(400)
   })
-})
-it('should reject an invalid profile ID', async () => {
-  const res = await request(app)
-    .put('/api/profiles/0')
-    .send({
-      name: 'Mariem',
-      year: 4,
-      major: 'Data Science and AI',
-      bio: 'Engineering student interested in AI.'
-    })
 
-  expect(res.status).toBe(400)
-  expect(res.body.error).toBe('Invalid profile ID')
+  // DELETE - Existing profile
+  it('should delete an existing profile', async () => {
+    const response = await request(app)
+      .delete(`/api/profiles/${profileId}`)
+
+    expect(response.status).toBe(204)
+
+    const check = await request(app)
+      .get(`/api/profiles/${profileId}`)
+
+    expect(check.status).toBe(404)
+  })
+
+  // DELETE - Non-existing profile
+  it('should return 404 when deleting an unknown profile', async () => {
+    const response = await request(app)
+      .delete('/api/profiles/999999')
+
+    expect(response.status).toBe(404)
+  })
 })

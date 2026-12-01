@@ -1,0 +1,17 @@
+$kind: http-request
+url: http://localhost:3000/api/profiles/1
+method: PUT
+body:
+  type: json
+  content: "{\r
+
+    \  \"name\": \"Student Test\",\r
+
+    \  \"year\": \"A5\",\r
+
+    \  \"major\": \"Data Science\",\r
+
+    \  \"bio\": \"Updated student biography\"\r
+
+    }"
+order: 9000
