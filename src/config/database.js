@@ -16,11 +16,11 @@ export async function connectDatabase () {
   await newClient.db().collection('registrations').createIndex(
     { sessionId: 1, studentId: 1 },
     {
+      name: 'unique_confirmed_registration',
       unique: true,
-      partialFilterExpression: { status: 'registered' }
+      partialFilterExpression: { status: 'Confirmed' }
     }
   )
-
   client = newClient
 
   console.log('[database] Connected to MongoDB')

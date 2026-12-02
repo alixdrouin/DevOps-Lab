@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import jwt from 'jsonwebtoken'
-import { MongoClient } from 'mongodb'
+import { MongoClient, ObjectId } from 'mongodb'
 import app from '../src/app.js'
 describe('STUD-14 - Register for a session', () => {
   let client
@@ -9,7 +9,7 @@ describe('STUD-14 - Register for a session', () => {
   let registrations
   let sessionId
   const createdSessionIds = []
-  const studentId = '1'
+  const studentId = new ObjectId()
 
   beforeAll(async () => {
     client = new MongoClient(process.env.MONGODB_URI)
@@ -25,14 +25,14 @@ describe('STUD-14 - Register for a session', () => {
 
   beforeEach(async () => {
     const result = await sessions.insertOne({
-      tutorId: 'tutor-1',
+      tutorId: new ObjectId(),
       subject: 'Mathematics',
       date: '2026-12-10',
       time: '14:00',
       place: 'Room A',
       maxSeats: 2,
       reservedSeats: 0,
-      status: 'Scheduled'
+      status: 'Active'
     })
 
     sessionId = result.insertedId
@@ -57,7 +57,7 @@ describe('STUD-14 - Register for a session', () => {
       process.env.JWT_SECRET,
       {
         algorithm: 'HS256',
-        subject: studentId,
+        subject: studentId.toString(),
         expiresIn: '1h'
       }
     )
@@ -74,7 +74,7 @@ describe('STUD-14 - Register for a session', () => {
     const registration = await registrations.findOne({
       sessionId,
       studentId,
-      status: 'registered'
+      status: 'Confirmed'
     })
 
     expect(registration).not.toBeNull()
@@ -83,7 +83,7 @@ describe('STUD-14 - Register for a session', () => {
   it('prevents a student from registering twice', async () => {
     const token = jwt.sign({}, process.env.JWT_SECRET, {
       algorithm: 'HS256',
-      subject: studentId,
+      subject: studentId.toString(),
       expiresIn: '1h'
     })
 
@@ -101,7 +101,7 @@ describe('STUD-14 - Register for a session', () => {
     const count = await registrations.countDocuments({
       sessionId,
       studentId,
-      status: 'registered'
+      status: 'Confirmed'
     })
 
     expect(count).toBe(1)
@@ -110,20 +110,20 @@ describe('STUD-14 - Register for a session', () => {
   it('prevents registration when the session is full', async () => {
     const token = jwt.sign({}, process.env.JWT_SECRET, {
       algorithm: 'HS256',
-      subject: studentId,
+      subject: studentId.toString(),
       expiresIn: '1h'
     })
 
     await registrations.insertMany([
       {
         sessionId,
-        studentId: 'student-2',
-        status: 'registered'
+        studentId: new ObjectId(),
+        status: 'Confirmed'
       },
       {
         sessionId,
-        studentId: 'student-3',
-        status: 'registered'
+        studentId: new ObjectId(),
+        status: 'Confirmed'
       }
     ])
     // Mark the session as full
@@ -144,7 +144,7 @@ describe('STUD-14 - Register for a session', () => {
 
     const count = await registrations.countDocuments({
       sessionId,
-      status: 'registered'
+      status: 'Confirmed'
     })
 
     expect(count).toBe(2)
@@ -158,7 +158,7 @@ describe('STUD-14 - Register for a session', () => {
 
     const count = await registrations.countDocuments({
       sessionId,
-      status: 'registered'
+      status: 'Confirmed'
     })
 
     expect(count).toBe(0)
@@ -172,7 +172,7 @@ describe('STUD-14 - Register for a session', () => {
 
     const token = jwt.sign({}, process.env.JWT_SECRET, {
       algorithm: 'HS256',
-      subject: studentId,
+      subject: studentId.toString(),
       expiresIn: '1h'
     })
 
@@ -184,7 +184,7 @@ describe('STUD-14 - Register for a session', () => {
 
     const count = await registrations.countDocuments({
       sessionId,
-      status: 'registered'
+      status: 'Confirmed'
     })
 
     expect(count).toBe(0)
@@ -209,20 +209,52 @@ describe('STUD-14 - Register for a session', () => {
     const [response1, response2] = await Promise.all([
       request(app)
         .post(`/api/sessions/${sessionId}/register`)
-        .set('Authorization', `Bearer ${createToken('student-A')}`),
+        .set('Authorization', `Bearer ${createToken(new ObjectId().toString())}`),
 
       request(app)
         .post(`/api/sessions/${sessionId}/register`)
-        .set('Authorization', `Bearer ${createToken('student-B')}`)
+        .set('Authorization', `Bearer ${createToken(new ObjectId().toString())}`)
     ])
 
     expect([response1.status, response2.status].sort()).toEqual([201, 409])
 
     const count = await registrations.countDocuments({
       sessionId,
-      status: 'registered'
+      status: 'Confirmed'
     })
 
     expect(count).toBe(1)
+  })
+  it('prevents simultaneous registrations by the same student', async () => {
+    const token = jwt.sign({}, process.env.JWT_SECRET, {
+      algorithm: 'HS256',
+      subject: studentId.toString(),
+      expiresIn: '1h'
+    })
+
+    const [response1, response2] = await Promise.all([
+      request(app)
+        .post(`/api/sessions/${sessionId}/register`)
+        .set('Authorization', `Bearer ${token}`),
+
+      request(app)
+        .post(`/api/sessions/${sessionId}/register`)
+        .set('Authorization', `Bearer ${token}`)
+    ])
+
+    expect([response1.status, response2.status].sort())
+      .toEqual([201, 409])
+
+    const count = await registrations.countDocuments({
+      sessionId,
+      studentId,
+      status: 'Confirmed'
+    })
+
+    expect(count).toBe(1)
+
+    const session = await sessions.findOne({ _id: sessionId })
+
+    expect(session.reservedSeats).toBe(1)
   })
 })

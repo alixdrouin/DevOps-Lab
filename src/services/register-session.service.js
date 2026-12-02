@@ -4,7 +4,7 @@ import { HttpError } from '../utils/HttpError.js'
 
 export async function registerForSession (sessionId, studentId) {
   // Check if the student ID is provided
-  if (studentId === undefined || studentId === null || String(studentId).trim() === '') {
+  if (!ObjectId.isValid(studentId)) {
     throw new HttpError(400, 'Invalid student ID')
   }
 
@@ -33,8 +33,8 @@ export async function registerForSession (sessionId, studentId) {
   // Check if the student is already registered
   const existingRegistration = await db.collection('registrations').findOne({
     sessionId: new ObjectId(sessionId),
-    studentId: String(studentId),
-    status: 'registered'
+    studentId: new ObjectId(studentId),
+    status: 'Confirmed'
   })
 
   if (existingRegistration) {
@@ -65,9 +65,10 @@ export async function registerForSession (sessionId, studentId) {
   // Save the student's registration
   const registration = {
     sessionId: new ObjectId(sessionId),
-    studentId: String(studentId),
-    status: 'registered',
-    registeredAt: new Date()
+    studentId: new ObjectId(studentId),
+    status: 'Confirmed',
+    registeredAt: new Date(),
+    updatedAt: new Date()
   }
 
   let result
@@ -81,9 +82,12 @@ export async function registerForSession (sessionId, studentId) {
       { $inc: { reservedSeats: -1 } }
     )
 
+    if (error.code === 11000) {
+      throw new HttpError(409, 'You are already registered for this session')
+    }
+
     throw error
   }
-
   return {
     id: result.insertedId.toString(),
     message: 'Successfully registered for the session'

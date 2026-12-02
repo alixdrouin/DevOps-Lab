@@ -61,7 +61,7 @@ router.patch('/api/sessions/:id', requireAuth, async (req, res, next) => {
         .collection('registrations')
         .countDocuments({
           sessionId: session._id,
-          status: 'registered'
+          status: { $in: ['Confirmed', 'registered'] }
         })
 
       if (maxSeats < registeredCount) {
