@@ -2,8 +2,9 @@
  * Express app configuration.
  * Responsibilities:
  *  - Base routes (/, /health)
- *  - Auto-mount all routers in src/routes/auto/*.route.js
- *  - Global error handler (consistent JSON for errors)
+ *  - Parse JSON request bodies
+ *  - Auto-mount all routers
+ *  - Global error handler
  */
 import express from 'express'
 import registrationsRouter from './routes/registrations.routes.js'
@@ -27,8 +28,10 @@ app.get('/', (_req, res) => res.json({ ok: true, message: 'Hello from CI/CD demo
 app.get('/health', (_req, res) => res.status(200).send('OK'))
 // Auto-mount all routers placed under src/routes/auto
 const autoDir = path.join(__dirname, 'routes', 'auto')
+
 if (fs.existsSync(autoDir)) {
   const files = fs.readdirSync(autoDir).filter(f => f.endsWith('.route.js'))
+
   for (const f of files) {
     const mod = await import(new URL('./routes/auto/' + f, import.meta.url).href)
     const router = mod.default || mod
@@ -36,7 +39,7 @@ if (fs.existsSync(autoDir)) {
   }
 }
 
-// Global error middleware last
+// Global error middleware
 app.use(errorHandler)
 
 export default app
