@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=none
+$kind: http-request
+url: http://localhost:3000/api/profiles/{{profileId}}
+method: GET
+order: 8000

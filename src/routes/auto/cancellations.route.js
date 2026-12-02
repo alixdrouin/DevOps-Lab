@@ -1,23 +1,28 @@
 import { Router } from 'express'
+import { getDatabase } from '../../config/database.js'
+import { getTutorName } from '../../utils/getTutorName.js'
 
 const router = Router()
 
-// STUD-23: example sessions (temporary list, to replace later)
-const sessions = [
-  { id: 1, subject: 'Maths', date: '2026-11-10', tutor: 'Alix', status: 'cancelled' },
-  { id: 2, subject: 'Physics', date: '2026-11-11', tutor: 'Mariem', status: 'planned' },
-  { id: 3, subject: 'English', date: '2026-11-12', tutor: 'Chaima', status: 'cancelled' }
-]
+// STUD-23: GET an alert for each cancelled session
+router.get('/api/cancellation-alerts', async (req, res, next) => {
+  try {
+    const sessions = await getDatabase().collection('sessions')
+      .find({ status: 'Cancelled' })
+      .toArray()
 
-// GET an alert for each cancelled session
-router.get('/api/cancellation-alerts', (req, res) => {
-  const alerts = sessions
-    .filter(s => s.status === 'cancelled')
-    .map(s => ({
-      sessionId: s.id,
-      message: `Alert: the ${s.subject} session on ${s.date} with ${s.tutor} is cancelled`
-    }))
-  res.status(200).json(alerts)
+    const alerts = []
+    for (const s of sessions) {
+      const tutorName = await getTutorName(s.tutorId)
+      alerts.push({
+        sessionId: s._id.toString(),
+        message: `Alert: the ${s.subject} session on ${s.date} with ${tutorName} is cancelled`
+      })
+    }
+    res.status(200).json(alerts)
+  } catch (error) {
+    next(error)
+  }
 })
 
 export default router

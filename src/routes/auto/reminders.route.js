@@ -1,13 +1,8 @@
 import { Router } from 'express'
+import { getDatabase } from '../../config/database.js'
+import { getTutorName } from '../../utils/getTutorName.js'
 
 const router = Router()
-
-// STUD-22: example sessions (no database yet)
-const sessions = [
-  { id: 1, subject: 'Maths', date: '2026-11-10', tutor: 'Alix' },
-  { id: 2, subject: 'Physics', date: '2026-11-11', tutor: 'Mariem' },
-  { id: 3, subject: 'English', date: '2026-11-10', tutor: 'Chaima' }
-]
 
 // Returns the date of the next day, e.g. '2026-11-09' -> '2026-11-10'
 function getTomorrow (today) {
@@ -16,20 +11,32 @@ function getTomorrow (today) {
   return date.toISOString().slice(0, 10)
 }
 
-// GET the reminders to send for tomorrow's sessions
-router.get('/api/reminders', (req, res) => {
-  const today = req.query.today || new Date().toISOString().slice(0, 10)
-  if (isNaN(new Date(today))) {
-    return res.status(400).json({ error: 'Invalid date' })
+// STUD-22: GET the reminders to send for tomorrow's active sessions
+router.get('/api/reminders', async (req, res, next) => {
+  try {
+    const today = req.query.today || new Date().toISOString().slice(0, 10)
+    if (isNaN(new Date(today))) {
+      return res.status(400).json({ error: 'Invalid date' })
+    }
+    const tomorrow = getTomorrow(today)
+
+    // Active sessions happening tomorrow
+    const sessions = await getDatabase().collection('sessions')
+      .find({ date: tomorrow, status: 'Active' })
+      .toArray()
+
+    const reminders = []
+    for (const s of sessions) {
+      const tutorName = await getTutorName(s.tutorId)
+      reminders.push({
+        sessionId: s._id.toString(),
+        message: `Reminder: ${s.subject} session tomorrow (${s.date} at ${s.time}) with ${tutorName}`
+      })
+    }
+    res.status(200).json(reminders)
+  } catch (error) {
+    next(error)
   }
-  const tomorrow = getTomorrow(today)
-  const reminders = sessions
-    .filter(s => s.date === tomorrow)
-    .map(s => ({
-      sessionId: s.id,
-      message: `Reminder: ${s.subject} session tomorrow (${s.date}) with ${s.tutor}`
-    }))
-  res.status(200).json(reminders)
 })
 
 export default router
