@@ -1,58 +1,77 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import request from 'supertest'
 import app from '../src/app.js'
-import StudySession from '../src/models/StudySession.js'
+import { getDatabase } from '../src/config/database.js'
 
-vi.mock('../src/models/StudySession.js', () => ({
-  default: {
-    find: vi.fn()
-  }
+vi.mock('../src/config/database.js', () => ({
+  getDatabase: vi.fn(),
+  connectDatabase: vi.fn(),
+  closeDatabase: vi.fn()
 }))
 
 describe('STUD-17 - Filter Sessions', () => {
   const sessions = [
     {
       subject: 'Math',
-      date: new Date('2026-11-15'),
-      startTime: '10:00'
+      date: '2026-11-15',
+      time: '10:00',
+      status: 'Active'
     },
     {
       subject: 'Physics',
-      date: new Date('2026-11-16'),
-      startTime: '14:00'
+      date: '2026-11-16',
+      time: '14:00',
+      status: 'Active'
     },
     {
       subject: 'Math',
-      date: new Date('2026-11-17'),
-      startTime: '09:00'
+      date: '2026-11-17',
+      time: '09:00',
+      status: 'Active'
+    },
+    {
+      subject: 'Math',
+      date: '2026-11-18',
+      time: '11:00',
+      status: 'Cancelled'
     }
   ]
 
   beforeEach(() => {
     vi.clearAllMocks()
 
-    StudySession.find.mockImplementation((filters) => {
-      const results = sessions.filter((session) => {
-        const subjectMatches =
-          !filters.subject || filters.subject.test(session.subject)
+    getDatabase.mockReturnValue({
+      collection: () => ({
+        find: (filters) => {
+          const results = sessions.filter(session => {
+            const subjectMatches =
+              !filters.subject ||
+              filters.subject.test(session.subject)
 
-        const dateMatches =
-          !filters.date ||
-          (session.date >= filters.date.$gte &&
-            session.date < filters.date.$lt)
+            const dateMatches =
+              !filters.date ||
+              session.date === filters.date
 
-        return subjectMatches && dateMatches
+            const statusMatches =
+              !filters.status ||
+              session.status === filters.status
+
+            return subjectMatches &&
+              dateMatches &&
+              statusMatches
+          })
+
+          return {
+            sort: () => ({
+              toArray: async () => results
+            })
+          }
+        }
       })
-
-      return {
-        sort: () => ({
-          lean: async () => results
-        })
-      }
     })
   })
 
-  it('returns all sessions without filters', async () => {
+  it('returns all active sessions without filters', async () => {
     const res = await request(app).get('/api/sessions')
 
     expect(res.status).toBe(200)
@@ -82,7 +101,10 @@ describe('STUD-17 - Filter Sessions', () => {
   it('combines subject and date filters', async () => {
     const res = await request(app)
       .get('/api/sessions')
-      .query({ subject: 'Math', date: '2026-11-15' })
+      .query({
+        subject: 'Math',
+        date: '2026-11-15'
+      })
 
     expect(res.status).toBe(200)
     expect(res.body.sessions).toHaveLength(1)
@@ -99,7 +121,7 @@ describe('STUD-17 - Filter Sessions', () => {
     expect(res.body.message).toBe('No sessions match your filters')
   })
 
-  it('resets filters to show all sessions', async () => {
+  it('resets filters to show all active sessions', async () => {
     await request(app)
       .get('/api/sessions')
       .query({ subject: 'Math' })
@@ -117,5 +139,13 @@ describe('STUD-17 - Filter Sessions', () => {
 
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('Invalid date')
+  })
+
+  it('excludes cancelled sessions', async () => {
+    const res = await request(app)
+      .get('/api/sessions')
+
+    expect(res.status).toBe(200)
+    expect(res.body.sessions.every(s => s.status === 'Active')).toBe(true)
   })
 })
