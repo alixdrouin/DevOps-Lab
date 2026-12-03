@@ -1,17 +1,19 @@
+# yaml-language-server: $schema=none
 $kind: http-request
-url: http://localhost:3000/api/profiles/1
+url: http://localhost:3000/api/profiles/{{profileId}}
 method: PUT
+headers:
+  - key: Authorization
+    value: Bearer {{token}}
+  - key: Content-Type
+    value: application/json
 body:
   type: json
-  content: "{\r
-
-    \  \"name\": \"Student Test\",\r
-
-    \  \"year\": \"A5\",\r
-
-    \  \"major\": \"Data Science\",\r
-
-    \  \"bio\": \"Updated student biography\"\r
-
-    }"
+  content: |
+    {
+      "name": "Student Test",
+      "year": 5,
+      "major": "Data Science",
+      "bio": "Updated student biography"
+    }
 order: 9000
