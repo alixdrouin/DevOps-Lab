@@ -1,6 +1,7 @@
 import request from 'supertest'
 import app from '../src/app.js'
 import jwt from 'jsonwebtoken'
+import { ObjectId } from 'mongodb'
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
@@ -19,7 +20,7 @@ describe('STUD-19 - View my registrations', () => {
   })
 
   it('shows a message when the student has no registrations', async () => {
-    const studentId = 'STUD19_TEST_EMPTY_STUDENT'
+    const studentId = new ObjectId()
 
     const existing = await getDatabase()
       .collection('registrations')
@@ -32,7 +33,7 @@ describe('STUD-19 - View my registrations', () => {
       process.env.JWT_SECRET,
       {
         algorithm: 'HS256',
-        subject: studentId,
+        subject: studentId.toString(),
         expiresIn: '1h'
       }
     )
@@ -51,8 +52,7 @@ describe('STUD-19 - View my registrations', () => {
 
   it('lists upcoming registered sessions', async () => {
     const db = getDatabase()
-    const studentId = 'STUD19_TEST_UPCOMING_STUDENT'
-
+    const studentId = new ObjectId()
     const session = {
       subject: 'Mathematics',
       date: '2030-12-10',
@@ -68,7 +68,7 @@ describe('STUD-19 - View my registrations', () => {
       await db.collection('registrations').insertOne({
         studentId,
         sessionId: result.insertedId,
-        status: 'registered'
+        status: 'Confirmed'
       })
 
       const token = jwt.sign(
@@ -76,7 +76,7 @@ describe('STUD-19 - View my registrations', () => {
         process.env.JWT_SECRET,
         {
           algorithm: 'HS256',
-          subject: studentId,
+          subject: studentId.toString(),
           expiresIn: '1h'
         }
       )
@@ -101,7 +101,7 @@ describe('STUD-19 - View my registrations', () => {
 
   it('lists past registered sessions', async () => {
     const db = getDatabase()
-    const studentId = 'STUD19_TEST_PAST_STUDENT'
+    const studentId = new ObjectId()
 
     const session = {
       subject: 'Physics',
@@ -118,7 +118,7 @@ describe('STUD-19 - View my registrations', () => {
       await db.collection('registrations').insertOne({
         studentId,
         sessionId: result.insertedId,
-        status: 'registered'
+        status: 'Confirmed'
       })
 
       const token = jwt.sign(
@@ -126,7 +126,7 @@ describe('STUD-19 - View my registrations', () => {
         process.env.JWT_SECRET,
         {
           algorithm: 'HS256',
-          subject: studentId,
+          subject: studentId.toString(),
           expiresIn: '1h'
         }
       )
@@ -159,8 +159,7 @@ describe('STUD-19 - View my registrations', () => {
 
   it('sorts upcoming sessions by date and time', async () => {
     const db = getDatabase()
-    const studentId = 'STUD19_TEST_SORT_STUDENT'
-
+    const studentId = new ObjectId()
     const sessions = [
       {
         subject: 'Physics',
@@ -186,7 +185,7 @@ describe('STUD-19 - View my registrations', () => {
         sessionIds.map(sessionId => ({
           studentId,
           sessionId,
-          status: 'registered'
+          status: 'Confirmed'
         }))
       )
 
@@ -195,7 +194,7 @@ describe('STUD-19 - View my registrations', () => {
         process.env.JWT_SECRET,
         {
           algorithm: 'HS256',
-          subject: studentId,
+          subject: studentId.toString(),
           expiresIn: '1h'
         }
       )
@@ -219,8 +218,7 @@ describe('STUD-19 - View my registrations', () => {
 
   it('sorts past sessions from newest to oldest', async () => {
     const db = getDatabase()
-    const studentId = 'STUD19_TEST_PAST_SORT_STUDENT'
-
+    const studentId = new ObjectId()
     const sessions = [
       {
         subject: 'History',
@@ -246,7 +244,7 @@ describe('STUD-19 - View my registrations', () => {
         sessionIds.map(sessionId => ({
           studentId,
           sessionId,
-          status: 'registered'
+          status: 'Confirmed'
         }))
       )
 
@@ -255,7 +253,7 @@ describe('STUD-19 - View my registrations', () => {
         process.env.JWT_SECRET,
         {
           algorithm: 'HS256',
-          subject: studentId,
+          subject: studentId.toString(),
           expiresIn: '1h'
         }
       )
@@ -274,6 +272,96 @@ describe('STUD-19 - View my registrations', () => {
 
       await db.collection('sessions')
         .deleteMany({ _id: { $in: sessionIds } })
+    }
+  })
+  it('displays the tutor name', async () => {
+    const db = getDatabase()
+    const studentId = new ObjectId()
+    const tutorId = new ObjectId()
+
+    await db.collection('users').insertOne({
+      _id: tutorId,
+      name: 'Test Tutor',
+      email: `${tutorId}@example.com`
+    })
+
+    const result = await db.collection('sessions').insertOne({
+      tutorId,
+      subject: 'Mathematics',
+      date: '2030-12-10',
+      time: '14:00',
+      place: 'Room A',
+      status: 'Active',
+      maxSeats: 10
+    })
+
+    try {
+      await db.collection('registrations').insertOne({
+        studentId,
+        sessionId: result.insertedId,
+        status: 'Confirmed'
+      })
+
+      const token = jwt.sign({}, process.env.JWT_SECRET, {
+        algorithm: 'HS256',
+        subject: studentId.toString(),
+        expiresIn: '1h'
+      })
+
+      const res = await request(app)
+        .get('/api/my/registrations')
+        .set('Authorization', `Bearer ${token}`)
+
+      expect(res.status).toBe(200)
+      expect(res.body.upcoming).toHaveLength(1)
+      expect(res.body.upcoming[0].tutorName).toBe('Test Tutor')
+    } finally {
+      await db.collection('registrations').deleteMany({ studentId })
+      await db.collection('sessions').deleteOne({ _id: result.insertedId })
+      await db.collection('users').deleteOne({ _id: tutorId })
+    }
+  })
+  it('excludes cancelled sessions', async () => {
+    const db = getDatabase()
+    const studentId = new ObjectId()
+
+    const result = await db.collection('sessions').insertOne({
+      subject: 'Mathematics',
+      date: '2030-12-10',
+      time: '14:00',
+      place: 'Room A',
+      status: 'Cancelled',
+      maxSeats: 10
+    })
+
+    try {
+      await db.collection('registrations').insertOne({
+        studentId,
+        sessionId: result.insertedId,
+        status: 'Confirmed'
+      })
+
+      const token = jwt.sign({}, process.env.JWT_SECRET, {
+        algorithm: 'HS256',
+        subject: studentId.toString(),
+        expiresIn: '1h'
+      })
+
+      const res = await request(app)
+        .get('/api/my/registrations')
+        .set('Authorization', `Bearer ${token}`)
+
+      expect(res.status).toBe(200)
+      expect(res.body.upcoming).toEqual([])
+      expect(res.body.past).toEqual([])
+      expect(res.body.message).toBe(
+        'You have no registered sessions yet.'
+      )
+    } finally {
+      await db.collection('registrations').deleteMany({ studentId })
+      await db.collection('sessions').deleteOne({
+        _id: result.insertedId
+      })
     }
   })
 })
