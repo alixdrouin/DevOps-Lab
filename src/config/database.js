@@ -14,7 +14,7 @@ export async function connectDatabase () {
   await newClient.db().collection('users').createIndex({ email: 1 }, { unique: true })
   client = newClient
 
-  console.log('[database] Connected to MongoDB')
+  console.log(`[database] Connected to MongoDB: ${client.db().databaseName}`)
   return client.db()
 }
 
