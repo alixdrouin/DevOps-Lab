@@ -22,6 +22,7 @@ app.use(express.json())
 app.use('/api/sessions', registrationsRouter)
 // Simple root + health endpoints
 app.get('/', (_req, res) => res.json({ ok: true, message: 'Hello from CI/CD demo' }))
+app.get('/api', (_req, res) => res.json({ ok: true, message: 'Welcome to StudyMatch API' }))
 app.get('/health', (_req, res) => res.status(200).send('OK'))
 // Auto-mount all routers placed under src/routes/auto
 const autoDir = path.join(__dirname, 'routes', 'auto')
