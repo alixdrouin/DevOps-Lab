@@ -1,0 +1,21 @@
+$kind: http-request
+description: Only the session tutor can cancel an active session.
+url: "{{baseUrl}}/api/sessions/{{sessionId}}/cancel"
+method: PATCH
+auth:
+  type: bearer
+  credentials:
+    token: "{{token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Session cancelled successfully', function () {
+          pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+          pm.test('Status is Cancelled', function () {
+              pm.expect(pm.response.json().status).to.eql('Cancelled');
+          });
+      }
+    language: text/javascript
+order: 3000

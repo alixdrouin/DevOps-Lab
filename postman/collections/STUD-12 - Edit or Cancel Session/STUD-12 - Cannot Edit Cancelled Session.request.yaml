@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{baseUrl}}/api/sessions/{{sessionId}}"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: '{"subject":"Physics"}'
+auth:
+  type: bearer
+  credentials:
+    token: "{{token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Cancelled session cannot be edited', function () {
+          pm.response.to.have.status(409);
+      });
+    language: text/javascript
+order: 4000

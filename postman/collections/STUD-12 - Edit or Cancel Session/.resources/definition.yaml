@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=none
+$kind: collection
+description: Postman tests for StudyMatch tutoring session editing and cancellation.
+variables:
+  baseUrl: http://localhost:3000
+  sessionId: ""
+  token: ""
+  tutorEmail: ""
+  tutorPassword: ""
+  

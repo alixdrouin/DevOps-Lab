@@ -1,0 +1,18 @@
+$kind: http-request
+url: "{{baseUrl}}/api/sessions/{{sessionId}}"
+method: PATCH
+headers:
+  Content-Type: application/json
+body:
+  type: text
+  content: '{"subject":"Physics"}'
+auth:
+  type: noauth
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('Unauthenticated edit returns 401', function () {
+          pm.response.to.have.status(401);
+      });
+    language: text/javascript
+order: 5000
