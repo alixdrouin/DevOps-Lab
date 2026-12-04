@@ -8,7 +8,12 @@ const userSchema = new mongoose.Schema({
   major: { type: String, trim: true },
   academicLevel: { type: String, trim: true },
   bio: { type: String, trim: true },
-  createdAt: { type: Date, default: Date.now }
+  createdAt: { type: Date, default: Date.now },
+
+  // STUD-8: Password reset information
+  resetTokenHash: { type: String, select: false },
+  resetTokenExpiresAt: { type: Date, select: false }
+
 }, {
   collection: 'users',
   versionKey: false
