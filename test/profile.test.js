@@ -1,136 +1,360 @@
-import { describe, it, expect, beforeEach } from 'vitest'
 import request from 'supertest'
+import mongoose from 'mongoose'
+import jwt from 'jsonwebtoken'
+import { randomUUID } from 'node:crypto'
 import app from '../src/app.js'
+import User from '../src/models/User.js'
 
-describe('Profile CRUD API', () => {
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  beforeEach,
+  afterAll
+} from 'vitest'
+
+describe('Profile API - Integration tests', () => {
   let profileId
+  let otherProfileId
+  let token
+  let connected = false
 
-  const profileData = {
+  const originalSecret = process.env.JWT_SECRET
+  const testPrefix = `stud9-test-${randomUUID()}`
+
+  const validProfile = {
     name: 'Student Test',
-    year: 'A4',
+    year: 4,
     major: 'Data Science',
     bio: 'Engineering student'
   }
 
-  beforeEach(async () => {
-    const response = await request(app)
-      .post('/api/profiles')
-      .send(profileData)
+  function createToken (id) {
+    return jwt.sign(
+      { sub: id },
+      process.env.JWT_SECRET,
+      {
+        algorithm: 'HS256',
+        expiresIn: '1h'
+      }
+    )
+  }
 
-    expect(response.status).toBe(201)
-    profileId = response.body.id
-  })
-
-  // GET - List all profiles
-  it('should return all profiles', async () => {
-    const response = await request(app)
-      .get('/api/profiles')
-
-    expect(response.status).toBe(200)
-    expect(Array.isArray(response.body)).toBe(true)
-    expect(response.body).toContainEqual({
-      id: profileId,
-      ...profileData
+  async function cleanTestUsers () {
+    await User.deleteMany({
+      email: {
+        $regex: `^${testPrefix}-`
+      }
     })
-  })
+  }
 
-  // GET - Existing profile
-  it('should return a profile by ID', async () => {
-    const response = await request(app)
-      .get(`/api/profiles/${profileId}`)
+  beforeAll(async () => {
+    const uri = process.env.MONGODB_URI
 
-    expect(response.status).toBe(200)
-    expect(response.body).toEqual({
-      id: profileId,
-      ...profileData
-    })
-  })
-
-  // GET - Non-existing profile
-  it('should return 404 for an unknown profile', async () => {
-    const response = await request(app)
-      .get('/api/profiles/999999')
-
-    expect(response.status).toBe(404)
-  })
-
-  // POST - Create profile
-  it('should create a new profile', async () => {
-    const response = await request(app)
-      .post('/api/profiles')
-      .send(profileData)
-
-    expect(response.status).toBe(201)
-    expect(response.body.id).toBeDefined()
-    expect(response.body.id).not.toBe(profileId)
-    expect(response.body.name).toBe(profileData.name)
-  })
-
-  // POST - Missing fields
-  it('should reject incomplete profile data', async () => {
-    const response = await request(app)
-      .post('/api/profiles')
-      .send({ name: 'Student Test' })
-
-    expect(response.status).toBe(400)
-  })
-
-  // PUT - Update profile
-  it('should update an existing profile', async () => {
-    const updatedData = {
-      ...profileData,
-      bio: 'Updated biography'
+    if (!uri?.endsWith('/studymatch_test')) {
+      throw new Error('Tests must use studymatch_test')
     }
 
-    const response = await request(app)
-      .put(`/api/profiles/${profileId}`)
-      .send(updatedData)
+    process.env.JWT_SECRET =
+      originalSecret || 'stud9-integration-test-secret'
 
-    expect(response.status).toBe(200)
-    expect(response.body.bio).toBe('Updated biography')
+    await mongoose.connect(uri)
+    connected = true
+  }, 30000)
 
-    const check = await request(app)
+  beforeEach(async () => {
+    await cleanTestUsers()
+
+    const user = await User.create({
+      name: 'Student Test',
+      email: `${testPrefix}-student@example.com`,
+      passwordHash: 'fake-test-password-hash'
+    })
+
+    const otherUser = await User.create({
+      name: 'Other Student',
+      email: `${testPrefix}-other@example.com`,
+      passwordHash: 'fake-test-password-hash'
+    })
+
+    profileId = user._id.toString()
+    otherProfileId = otherUser._id.toString()
+    token = createToken(profileId)
+  }, 30000)
+
+  afterAll(async () => {
+    try {
+      if (connected) {
+        await cleanTestUsers()
+      }
+    } finally {
+      try {
+        await mongoose.disconnect()
+      } finally {
+        if (originalSecret === undefined) {
+          delete process.env.JWT_SECRET
+        } else {
+          process.env.JWT_SECRET = originalSecret
+        }
+      }
+    }
+  }, 30000)
+
+  it('lists profiles', async () => {
+    const res = await request(app)
+      .get('/api/profiles')
+
+    expect(res.status).toBe(200)
+    expect(Array.isArray(res.body)).toBe(true)
+
+    expect(res.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: profileId,
+          name: 'Student Test'
+        })
+      ])
+    )
+  })
+
+  it('returns a profile by ID', async () => {
+    const res = await request(app)
       .get(`/api/profiles/${profileId}`)
 
-    expect(check.body.bio).toBe('Updated biography')
+    expect(res.status).toBe(200)
+
+    expect(res.body).toEqual({
+      id: profileId,
+      name: 'Student Test',
+      year: null,
+      major: '',
+      bio: ''
+    })
   })
 
-  // PUT - Non-existing profile
-  it('should return 404 when updating an unknown profile', async () => {
-    const response = await request(app)
-      .put('/api/profiles/999999')
-      .send(profileData)
+  it('does not expose confidential information', async () => {
+    const res = await request(app)
+      .get(`/api/profiles/${profileId}`)
 
-    expect(response.status).toBe(404)
+    expect(res.status).toBe(200)
+    expect(res.body).not.toHaveProperty('email')
+    expect(res.body).not.toHaveProperty('passwordHash')
+    expect(res.body).not.toHaveProperty('password')
   })
 
-  // PUT - Missing fields
-  it('should reject incomplete update data', async () => {
-    const response = await request(app)
+  it('returns 404 for an unknown profile', async () => {
+    const unknownId = new mongoose.Types.ObjectId().toString()
+
+    const res = await request(app)
+      .get(`/api/profiles/${unknownId}`)
+
+    expect(res.status).toBe(404)
+  })
+
+  it('returns 404 for an invalid profile ID', async () => {
+    const res = await request(app)
+      .get('/api/profiles/invalid-id')
+
+    expect(res.status).toBe(404)
+  })
+
+  it('completes an existing user profile', async () => {
+    const res = await request(app)
       .put(`/api/profiles/${profileId}`)
-      .send({ name: 'Student Test' })
+      .set('Authorization', `Bearer ${token}`)
+      .send(validProfile)
 
-    expect(response.status).toBe(400)
+    expect(res.status).toBe(200)
+
+    expect(res.body).toEqual({
+      id: profileId,
+      ...validProfile
+    })
+
+    const savedUser = await User.findById(profileId)
+
+    expect(savedUser.year).toBe(4)
+    expect(savedUser.major).toBe('Data Science')
+    expect(savedUser.bio).toBe('Engineering student')
   })
 
-  // DELETE - Existing profile
-  it('should delete an existing profile', async () => {
-    const response = await request(app)
+  it('updates an existing profile and saves changes', async () => {
+    await User.findByIdAndUpdate(profileId, validProfile)
+
+    const updatedProfile = {
+      ...validProfile,
+      bio: 'Interested in artificial intelligence'
+    }
+
+    const res = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(updatedProfile)
+
+    expect(res.status).toBe(200)
+    expect(res.body.bio).toBe(updatedProfile.bio)
+
+    const getRes = await request(app)
+      .get(`/api/profiles/${profileId}`)
+
+    expect(getRes.status).toBe(200)
+    expect(getRes.body.bio).toBe(updatedProfile.bio)
+  })
+
+  it('does not create duplicate users when updating', async () => {
+    const res = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(validProfile)
+
+    expect(res.status).toBe(200)
+
+    const count = await User.countDocuments({
+      email: `${testPrefix}-student@example.com`
+    })
+
+    expect(count).toBe(1)
+  })
+
+  it('rejects an incomplete profile', async () => {
+    const res = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Student Test'
+      })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('rejects an invalid year', async () => {
+    const res = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        ...validProfile,
+        year: 6
+      })
+
+    expect(res.status).toBe(400)
+  })
+
+  it('rejects an update without authentication', async () => {
+    const res = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .send(validProfile)
+
+    expect(res.status).toBe(401)
+  })
+
+  it('prevents users from updating another profile', async () => {
+    const res = await request(app)
+      .put(`/api/profiles/${otherProfileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send(validProfile)
+
+    expect(res.status).toBe(403)
+  })
+
+  it('returns 404 when updating a nonexistent user', async () => {
+    const unknownId = new mongoose.Types.ObjectId().toString()
+    const unknownToken = createToken(unknownId)
+
+    const res = await request(app)
+      .put(`/api/profiles/${unknownId}`)
+      .set('Authorization', `Bearer ${unknownToken}`)
+      .send(validProfile)
+
+    expect(res.status).toBe(404)
+  })
+
+  it('protects account information during profile updates', async () => {
+    const res = await request(app)
+      .put(`/api/profiles/${profileId}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        ...validProfile,
+        email: 'changed@example.com',
+        passwordHash: 'changed-password'
+      })
+
+    expect(res.status).toBe(200)
+
+    const user = await User.findById(profileId)
+      .select('+passwordHash')
+
+    expect(user.email).toBe(
+      `${testPrefix}-student@example.com`
+    )
+
+    expect(user.passwordHash).toBe(
+      'fake-test-password-hash'
+    )
+  })
+
+  it('resets profile information without deleting the account', async () => {
+    await User.findByIdAndUpdate(profileId, validProfile)
+
+    const res = await request(app)
+      .delete(`/api/profiles/${profileId}`)
+      .set('Authorization', `Bearer ${token}`)
+
+    expect(res.status).toBe(204)
+
+    const user = await User.findById(profileId)
+      .select('+passwordHash')
+
+    expect(user).not.toBeNull()
+    expect(user.name).toBe('Student Test')
+    expect(user.email).toBe(
+      `${testPrefix}-student@example.com`
+    )
+    expect(user.passwordHash).toBe(
+      'fake-test-password-hash'
+    )
+
+    expect(user.year).toBeUndefined()
+    expect(user.major).toBeUndefined()
+    expect(user.bio).toBeUndefined()
+
+    const getRes = await request(app)
+      .get(`/api/profiles/${profileId}`)
+
+    expect(getRes.status).toBe(200)
+
+    expect(getRes.body).toEqual({
+      id: profileId,
+      name: 'Student Test',
+      year: null,
+      major: '',
+      bio: ''
+    })
+  })
+
+  it('rejects a reset without authentication', async () => {
+    const res = await request(app)
       .delete(`/api/profiles/${profileId}`)
 
-    expect(response.status).toBe(204)
-
-    const check = await request(app)
-      .get(`/api/profiles/${profileId}`)
-
-    expect(check.status).toBe(404)
+    expect(res.status).toBe(401)
   })
 
-  // DELETE - Non-existing profile
-  it('should return 404 when deleting an unknown profile', async () => {
-    const response = await request(app)
-      .delete('/api/profiles/999999')
+  it('prevents users from resetting another profile', async () => {
+    const res = await request(app)
+      .delete(`/api/profiles/${otherProfileId}`)
+      .set('Authorization', `Bearer ${token}`)
 
-    expect(response.status).toBe(404)
+    expect(res.status).toBe(403)
+  })
+
+  it('returns 404 when resetting a nonexistent profile', async () => {
+    const unknownId = new mongoose.Types.ObjectId().toString()
+    const unknownToken = createToken(unknownId)
+
+    const res = await request(app)
+      .delete(`/api/profiles/${unknownId}`)
+      .set('Authorization', `Bearer ${unknownToken}`)
+
+    expect(res.status).toBe(404)
   })
 })
