@@ -1,7 +1,21 @@
+# yaml-language-server: $schema=none
 $kind: http-request
-description: ""
+description: Filter tutoring sessions by subject.
 url: http://localhost:3000/api/sessions?subject=Math
 method: GET
 queryParams:
   subject: Math
 order: 9000
+scripts:
+  - type: afterResponse
+    code: |
+      pm.test("Status is 200", function () {
+        pm.response.to.have.status(200);
+      });
+      pm.test("Sessions match the subject", function () {
+        const sessions = pm.response.json().sessions;
+        pm.expect(sessions).to.be.an("array");
+        sessions.forEach(function (session) {
+          pm.expect(session.subject.toLowerCase()).to.eql("math");
+        });
+      });

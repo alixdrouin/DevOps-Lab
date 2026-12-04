@@ -1,5 +1,23 @@
+# yaml-language-server: $schema=none
 $kind: http-request
-description: ""
-url: http://localhost:3000/api/sessions
+description: Filter tutoring sessions by subject and date.
+url: http://localhost:3000/api/sessions?subject=Math&date=2027-01-15
 method: GET
+queryParams:
+  subject: Math
+  date: "2027-01-15"
 order: 11000
+scripts:
+  - type: afterResponse
+    code: |
+      pm.test("Status is 200", function () {
+        pm.response.to.have.status(200);
+      });
+      pm.test("Sessions match both filters", function () {
+        const sessions = pm.response.json().sessions;
+        pm.expect(sessions).to.be.an("array");
+        sessions.forEach(function (session) {
+          pm.expect(session.subject.toLowerCase()).to.eql("math");
+          pm.expect(session.date).to.eql("2027-01-15");
+        });
+      });
