@@ -1,46 +1,61 @@
+import express from 'express'
 import request from 'supertest'
-import app from '../src/app.js'
+import mongoose from 'mongoose'
+import { randomUUID } from 'node:crypto'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
+import User from '../src/models/User.js'
+import loginRouter from '../src/routes/auto/login.route.js'
 import { hashPassword } from '../src/utils/password.js'
 
-describe('Login (STUD-7)', () => {
-  // Create a test account in the test database before the tests
-  beforeAll(async () => {
-    await connectDatabase()
-    await getDatabase().collection('users').deleteMany({ email: /^stud7-test-/ })
-    await getDatabase().collection('users').insertOne({
-      name: 'Alix',
-      email: 'stud7-test-alix@example.com',
-      passwordHash: await hashPassword('Password123!')
-    })
-  })
+// Small app with only the login routes
+const app = express()
+app.use(express.json())
+app.use(loginRouter)
 
-  // Remove the test account after the tests
+const prefix = `stud7-test-${randomUUID()}-`
+const email = `${prefix}alix@example.com`
+const password = 'Password123!'
+
+describe('Login API (STUD-7, integration)', () => {
+  beforeAll(async () => {
+    const uri = process.env.MONGODB_URI
+    // Protect the shared Atlas database
+    if (!uri || !uri.endsWith('/studymatch_test')) {
+      throw new Error('Tests must use studymatch_test')
+    }
+    await mongoose.connect(uri)
+    await User.create({ name: 'Alix', email, passwordHash: await hashPassword(password) })
+  }, 30000)
+
   afterAll(async () => {
-    await getDatabase().collection('users').deleteMany({ email: /^stud7-test-/ })
-    await closeDatabase()
+    await User.deleteMany({ email: { $regex: `^${prefix}` } })
+    await mongoose.disconnect()
   })
 
   it('logs in with the right password and returns a token', async () => {
-    const res = await request(app).post('/api/auth/login').send({ email: 'stud7-test-alix@example.com', password: 'Password123!' })
+    const res = await request(app).post('/api/auth/login').send({ email, password })
     expect(res.status).toBe(200)
     expect(res.body.name).toBe('Alix')
     expect(typeof res.body.token).toBe('string')
   })
 
+  it('accepts the email in capital letters', async () => {
+    const res = await request(app).post('/api/auth/login').send({ email: email.toUpperCase(), password })
+    expect(res.status).toBe(200)
+  })
+
   it('refuses a wrong password', async () => {
-    const res = await request(app).post('/api/auth/login').send({ email: 'stud7-test-alix@example.com', password: 'wrong' })
+    const res = await request(app).post('/api/auth/login').send({ email, password: 'wrong' })
     expect(res.status).toBe(401)
   })
 
   it('refuses an unknown email', async () => {
-    const res = await request(app).post('/api/auth/login').send({ email: 'stud7-test-nobody@example.com', password: 'Password123!' })
+    const res = await request(app).post('/api/auth/login').send({ email: `${prefix}nobody@example.com`, password })
     expect(res.status).toBe(401)
   })
 
   it('refuses missing fields', async () => {
-    const res = await request(app).post('/api/auth/login').send({ email: 'stud7-test-alix@example.com' })
+    const res = await request(app).post('/api/auth/login').send({ email })
     expect(res.status).toBe(400)
   })
 
