@@ -13,7 +13,14 @@ const registrationSchema = new mongoose.Schema({
 
 registrationSchema.index(
   { session: 1, student: 1 },
-  { unique: true, partialFilterExpression: { status: 'Confirmed' } }
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: 'Confirmed',
+      session: { $exists: true },
+      student: { $exists: true }
+    }
+  }
 )
 
 export default mongoose.model('Registration', registrationSchema)
