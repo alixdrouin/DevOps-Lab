@@ -1,10 +1,22 @@
 import request from 'supertest'
+import jwt from 'jsonwebtoken'
 import app from '../src/app.js'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
 
 describe('STUD-11 - Publish a study session', () => {
+  let token
+
   beforeAll(async () => {
+    token = jwt.sign(
+      {},
+      process.env.JWT_SECRET,
+      {
+        algorithm: 'HS256',
+        subject: '1',
+        expiresIn: '1h'
+      }
+    )
     // Safety: never run these tests on the main database
     if (!process.env.MONGODB_URI?.endsWith('/studymatch_test')) {
       throw new Error('Tests must use studymatch_test')
@@ -34,6 +46,7 @@ describe('STUD-11 - Publish a study session', () => {
     // Send a POST request to publish the session
     const res = await request(app)
       .post('/api/sessions')
+      .set('Authorization', `Bearer ${token}`)
       .send(sessionData)
 
     // Check the API response
@@ -66,6 +79,7 @@ describe('STUD-11 - Publish a study session', () => {
 
     const created = await request(app)
       .post('/api/sessions')
+      .set('Authorization', `Bearer ${token}`)
       .send(sessionData)
 
     expect(created.status).toBe(201)
@@ -88,6 +102,7 @@ describe('STUD-11 - Publish a study session', () => {
   it('rejects a session with a missing subject', async () => {
     const res = await request(app)
       .post('/api/sessions')
+      .set('Authorization', `Bearer ${token}`)
       .send({
         date: '2030-12-10',
         time: '14:00',
@@ -102,6 +117,7 @@ describe('STUD-11 - Publish a study session', () => {
   it('rejects a session in the past', async () => {
     const res = await request(app)
       .post('/api/sessions')
+      .set('Authorization', `Bearer ${token}`)
       .send({
         subject: 'Mathematics',
         date: '2020-01-10',
@@ -119,6 +135,7 @@ describe('STUD-11 - Publish a study session', () => {
   it('rejects an invalid calendar date', async () => {
     const res = await request(app)
       .post('/api/sessions')
+      .set('Authorization', `Bearer ${token}`)
       .send({
         subject: 'Mathematics',
         date: '2030-02-30',
@@ -134,6 +151,7 @@ describe('STUD-11 - Publish a study session', () => {
   it('rejects a negative number of seats', async () => {
     const res = await request(app)
       .post('/api/sessions')
+      .set('Authorization', `Bearer ${token}`)
       .send({
         subject: 'Mathematics',
         date: '2030-12-10',

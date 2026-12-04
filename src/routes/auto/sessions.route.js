@@ -6,7 +6,12 @@ import { requireAuth } from '../../middleware/auth.js'
 const router = Router()
 
 // STUD-12: Edit a tutoring session
-router.patch('/api/sessions/:id', requireAuth, async (req, res, next) => {
+// STUD-12 and Lab 6: Edit a tutoring session
+router.route('/api/sessions/:id')
+  .patch(requireAuth, updateSession)
+  .put(requireAuth, updateSession)
+
+async function updateSession (req, res, next) {
   try {
     const { id } = req.params
     const { subject, date, time, place, maxSeats } = req.body
@@ -61,9 +66,8 @@ router.patch('/api/sessions/:id', requireAuth, async (req, res, next) => {
         .collection('registrations')
         .countDocuments({
           sessionId: session._id,
-          status: 'registered'
+          status: { $in: ['Confirmed', 'registered'] }
         })
-
       if (maxSeats < registeredCount) {
         return res.status(400).json({
           error: 'Maximum seats cannot be lower than registered students'
@@ -79,11 +83,12 @@ router.patch('/api/sessions/:id', requireAuth, async (req, res, next) => {
       })
     }
 
+    updates.updatedAt = new Date()
+
     await sessions.updateOne(
       { _id: session._id },
       { $set: updates }
     )
-
     const updatedSession = await sessions.findOne({
       _id: session._id
     })
@@ -95,10 +100,13 @@ router.patch('/api/sessions/:id', requireAuth, async (req, res, next) => {
   } catch (error) {
     next(error)
   }
-})
+}
 
 // STUD-12: Cancel a tutoring session
-router.patch('/api/sessions/:id/cancel', requireAuth, async (req, res, next) => {
+router.patch('/api/sessions/:id/cancel', requireAuth, cancelSession)
+// Lab 6: Delete a study session (soft delete)
+router.delete('/api/sessions/:id', requireAuth, cancelSession)
+async function cancelSession (req, res, next) {
   try {
     const { id } = req.params
 
@@ -137,9 +145,13 @@ router.patch('/api/sessions/:id/cancel', requireAuth, async (req, res, next) => 
 
     await sessions.updateOne(
       { _id: session._id },
-      { $set: { status: 'Cancelled' } }
+      {
+        $set: {
+          status: 'Cancelled',
+          updatedAt: new Date()
+        }
+      }
     )
-
     return res.status(200).json({
       message: 'Session cancelled successfully',
       status: 'Cancelled'
@@ -147,13 +159,11 @@ router.patch('/api/sessions/:id/cancel', requireAuth, async (req, res, next) => 
   } catch (error) {
     next(error)
   }
-})
+}
 
 // STUD-11: Publish a study session
-router.post('/api/sessions', async (req, res) => {
+router.post('/api/sessions', requireAuth, async (req, res) => {
   const { subject, date, time, place, onlineLink, maxSeats } = req.body
-
-  // Check required fields
 
   // Check required fields
   if (
@@ -222,7 +232,10 @@ router.post('/api/sessions', async (req, res) => {
     place: place || null,
     onlineLink: onlineLink || null,
     maxSeats,
-    createdAt: new Date()
+    tutorId: req.user.id,
+    status: 'Active',
+    createdAt: new Date(),
+    updatedAt: new Date()
   }
 
   // Save the session in MongoDB
@@ -245,7 +258,9 @@ router.get('/api/sessions/upcoming', async (req, res) => {
     const db = getDatabase()
 
     // Retrieve sessions from MongoDB
-    const sessions = await db.collection('sessions').find({}).toArray()
+    const sessions = await db.collection('sessions')
+      .find({ status: 'Active' })
+      .toArray()
 
     // Keep only future sessions
     const now = new Date()
@@ -271,5 +286,32 @@ router.get('/api/sessions/upcoming', async (req, res) => {
     })
   }
 })
+// Lab 6: Retrieve a study session by ID
+router.get('/api/sessions/:id', async (req, res, next) => {
+  try {
+    const { id } = req.params
 
+    if (!ObjectId.isValid(id)) {
+      return res.status(400).json({
+        error: 'Invalid session ID'
+      })
+    }
+
+    const db = getDatabase()
+
+    const session = await db
+      .collection('sessions')
+      .findOne({ _id: new ObjectId(id) })
+
+    if (!session) {
+      return res.status(404).json({
+        error: 'Session not found'
+      })
+    }
+
+    return res.status(200).json(session)
+  } catch (error) {
+    next(error)
+  }
+})
 export default router
