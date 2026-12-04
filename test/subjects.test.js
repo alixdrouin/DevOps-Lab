@@ -1,38 +1,49 @@
+import express from 'express'
 import request from 'supertest'
+import mongoose from 'mongoose'
 import jwt from 'jsonwebtoken'
-import { ObjectId } from 'mongodb'
-import app from '../src/app.js'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
+import Subject from '../src/models/Subject.js'
+import subjectsRouter from '../src/routes/auto/subjects.route.js'
 
-describe('STUD-10 - Strong subjects', () => {
-  const userId = new ObjectId()
-  const otherUserId = new ObjectId()
-  let token
-  let otherSubjectId
+// Small app with only the subjects routes
+const app = express()
+app.use(express.json())
+app.use(subjectsRouter)
 
+const userId = new mongoose.Types.ObjectId()
+const otherUserId = new mongoose.Types.ObjectId()
+let token
+let otherSubjectId
+
+// Helper: send a request with our login token
+const auth = (req) => req.set('Authorization', `Bearer ${token}`)
+
+describe('Subjects API (STUD-10, integration)', () => {
   beforeAll(async () => {
-    await connectDatabase()
+    const uri = process.env.MONGODB_URI
+    // Protect the shared Atlas database
+    if (!uri || !uri.endsWith('/studymatch_test')) {
+      throw new Error('Tests must use studymatch_test')
+    }
+    await mongoose.connect(uri)
+
     // A login token for our test user (same format as the real login)
     token = jwt.sign({}, process.env.JWT_SECRET, {
       algorithm: 'HS256',
       subject: userId.toString(),
       expiresIn: '1h'
     })
+
     // A subject that belongs to someone else
-    const result = await getDatabase().collection('subjects').insertOne({
-      userId: otherUserId, name: 'History', level: 'Beginner', createdAt: new Date()
-    })
-    otherSubjectId = result.insertedId.toString()
-  })
+    const other = await Subject.create({ userId: otherUserId, name: 'History', level: 'Beginner' })
+    otherSubjectId = other._id.toString()
+  }, 30000)
 
   afterAll(async () => {
-    await getDatabase().collection('subjects').deleteMany({ userId: { $in: [userId, otherUserId] } })
-    await closeDatabase()
+    await Subject.deleteMany({ userId: { $in: [userId, otherUserId] } })
+    await mongoose.disconnect()
   })
-
-  // Helper: send a request with our login token
-  const auth = (req) => req.set('Authorization', `Bearer ${token}`)
 
   it('refuses access without a token', async () => {
     const res = await request(app).get('/api/subjects')
@@ -82,6 +93,11 @@ describe('STUD-10 - Strong subjects', () => {
     expect(res.body.level).toBe('Expert')
   })
 
+  it('cannot update a subject of another user', async () => {
+    const res = await auth(request(app).put(`/api/subjects/${otherSubjectId}`)).send({ level: 'Expert' })
+    expect(res.status).toBe(404)
+  })
+
   it('deletes a subject', async () => {
     const created = await auth(request(app).post('/api/subjects')).send({ name: 'Biology', level: 'Beginner' })
     const res = await auth(request(app).delete(`/api/subjects/${created.body.id}`))
@@ -91,7 +107,7 @@ describe('STUD-10 - Strong subjects', () => {
   })
 
   it('returns 404 when deleting an unknown subject', async () => {
-    const res = await auth(request(app).delete(`/api/subjects/${new ObjectId()}`))
+    const res = await auth(request(app).delete(`/api/subjects/${new mongoose.Types.ObjectId()}`))
     expect(res.status).toBe(404)
   })
 })
