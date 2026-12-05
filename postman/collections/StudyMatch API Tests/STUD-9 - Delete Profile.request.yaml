@@ -1,5 +1,8 @@
+# yaml-language-server: $schema=none
 $kind: http-request
-url: http://localhost:3000/api/profiles/1
+url: http://localhost:3000/api/profiles/{{profileId}}
 method: DELETE
-examples: .resources/STUD-9 - Delete Profile.resources/examples
+headers:
+  - key: Authorization
+    value: Bearer {{token}}
 order: 10000
