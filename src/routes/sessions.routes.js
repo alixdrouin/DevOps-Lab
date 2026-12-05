@@ -1,5 +1,5 @@
 import express from 'express'
-import { requireAuth } from '../middlewares/requireAuth.js' // owned by the auth module
+import { requireAuth } from '../middleware/auth.js'
 import { asyncHandler } from '../utils/asyncHandler.js'
 import {
   getUpcomingSessions,
@@ -11,7 +11,7 @@ import {
 
 const router = express.Router()
 
-// STUD-16 - See upcoming sessions
+// STUD-16 - See upcoming sessions (+ STUD-17 filters: ?subject=Math&date=YYYY-MM-DD)
 router.get('/api/sessions', asyncHandler(getUpcomingSessions))
 
 // STUD-15 - Cancel my registration

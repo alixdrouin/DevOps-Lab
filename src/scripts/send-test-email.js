@@ -2,7 +2,7 @@
 // as the registration route (STUD-14) will do right after creating it.
 // Usage: node --env-file=.env src/scripts/send-test-email.js <registrationId>
 // Without SMTP configured, the email is printed in this terminal.
-import mongoose from 'mongoose'
+import { connectDatabase, closeDatabase } from '../config/database.js'
 import { notifyRegistrationConfirmed } from '../services/bookings.service.js'
 
 const registrationId = process.argv[2]
@@ -11,7 +11,7 @@ if (!registrationId) {
   process.exit(1)
 }
 
-await mongoose.connect(process.env.MONGODB_URI)
+await connectDatabase()
 try {
   const { email, cancelLink } = await notifyRegistrationConfirmed(registrationId)
   console.log(`[email] status: ${email}`)
@@ -20,5 +20,5 @@ try {
   console.error(`[email] ${err.message}`)
   process.exitCode = 1
 } finally {
-  await mongoose.disconnect()
+  await closeDatabase()
 }

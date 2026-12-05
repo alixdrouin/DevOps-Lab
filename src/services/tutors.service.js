@@ -1,31 +1,39 @@
-import mongoose from 'mongoose'
-import Student from '../models/student.js'
+import { getDatabase } from '../config/database.js'
 import { listUpcomingSessions } from './sessions.service.js'
 import { HttpError } from '../utils/HttpError.js'
+import { toObjectId } from '../utils/objectId.js'
 
 /**
- * "View a tutor's profile": public info + upcoming sessions.
- * Email and password are never returned (SRS 3.2.7).
+ * STUD-18 "View a tutor's profile": public info, strong subjects (collection `subjects`)
+ * and upcoming sessions. Email and passwordHash are never returned (SRS 3.2.7).
  */
 export async function getTutorProfile (tutorId) {
-  if (!mongoose.isValidObjectId(tutorId)) {
-    throw new HttpError(400, 'Invalid tutor id')
-  }
+  const id = toObjectId(tutorId)
+  if (!id) throw new HttpError(400, 'Invalid tutor id')
 
-  const tutor = await Student.findById(tutorId).select('name year major bio subjects').lean()
-  if (!tutor) {
-    throw new HttpError(404, 'Tutor not found')
-  }
+  const db = getDatabase()
+  const tutor = await db.collection('users').findOne(
+    { _id: id },
+    { projection: { name: 1, year: 1, major: 1, academicLevel: 1, bio: 1 } }
+  )
+  if (!tutor) throw new HttpError(404, 'Tutor not found')
 
-  const upcomingSessions = await listUpcomingSessions({ tutorId })
+  const [subjects, upcomingSessions] = await Promise.all([
+    db.collection('subjects')
+      .find({ userId: id }, { projection: { name: 1, level: 1 } })
+      .sort({ name: 1 })
+      .toArray(),
+    listUpcomingSessions({ tutorId: id })
+  ])
 
   return {
     id: tutor._id,
     name: tutor.name,
     year: tutor.year,
     major: tutor.major,
+    academicLevel: tutor.academicLevel,
     bio: tutor.bio || '',
-    subjects: tutor.subjects || [],
+    subjects: subjects.map((s) => ({ name: s.name, level: s.level })),
     upcomingSessions
   }
 }

@@ -1,15 +1,14 @@
 /**
- * Date helpers for study sessions.
- * A session stores a calendar day (`date`) and a start time "HH:mm" (`startTime`),
+ * Date helpers for study sessions (common data model).
+ * A session stores its day as text "YYYY-MM-DD" (`date`) and its start time "HH:mm" (`time`),
  * interpreted in the server's local time zone (Europe/Paris for StudyMatch).
  */
 
-// Full start date/time of a session, e.g. 2026-12-03 + "14:00" -> Date
+const pad = (n) => String(n).padStart(2, '0')
+
+// Full start date/time of a session, e.g. "2026-12-03" + "14:00" -> Date
 export function getSessionStart (session) {
-  const start = new Date(session.date)
-  const [hours, minutes] = String(session.startTime || '00:00').split(':').map(Number)
-  start.setHours(hours || 0, minutes || 0, 0, 0)
-  return start
+  return new Date(`${session.date}T${session.time || '00:00'}:00`)
 }
 
 // true if the session has not started yet
@@ -17,16 +16,15 @@ export function isUpcoming (session, now = new Date()) {
   return getSessionStart(session) > now
 }
 
-// Midnight today (local time): lower bound for database queries
-export function startOfToday (now = new Date()) {
-  const d = new Date(now)
-  d.setHours(0, 0, 0, 0)
-  return d
+// Today as "YYYY-MM-DD" (local time): lower bound for database queries
+export function todayString (now = new Date()) {
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
 }
 
-// "YYYY-MM-DD" in local time
-export function formatDay (date) {
-  const d = new Date(date)
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+// true if `value` is a real calendar day written "YYYY-MM-DD"
+export function isValidDay (value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split('-').map(Number)
+  const d = new Date(Date.UTC(year, month - 1, day))
+  return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day
 }

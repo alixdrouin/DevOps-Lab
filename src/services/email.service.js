@@ -39,8 +39,9 @@ export async function sendResetEmail (email, resetLink) {
 }
 
 // Content of the registration confirmation email
-export function buildRegistrationEmail ({ studentName, subject, date, startTime, endTime, meetingDetail, tutorName, cancelLink }) {
-  const time = endTime ? `${startTime} - ${endTime}` : startTime
+export function buildRegistrationEmail ({ studentName, subject, date, time, endTime, place, onlineLink, tutorName, cancelLink }) {
+  const hours = endTime ? `${time} - ${endTime}` : time
+  const where = [place, onlineLink].filter(Boolean).join(' / ')
   return {
     subject: `StudyMatch - Registration confirmed: ${subject} on ${date}`,
     text: [
@@ -50,8 +51,8 @@ export function buildRegistrationEmail ({ studentName, subject, date, startTime,
       '',
       `Subject: ${subject}`,
       `Date: ${date}`,
-      `Time: ${time}`,
-      `Place or link: ${meetingDetail || 'to be confirmed by the tutor'}`,
+      `Time: ${hours}`,
+      `Place or link: ${where || 'to be confirmed by the tutor'}`,
       `Tutor: ${tutorName || 'unknown'}`,
       '',
       'Can no longer attend? Cancel your registration here:',

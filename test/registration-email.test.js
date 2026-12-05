@@ -10,9 +10,10 @@ const data = {
   studentName: 'Bob',
   subject: 'Calculus',
   date: '2026-12-07',
-  startTime: '14:00',
+  time: '14:00',
   endTime: '16:00',
-  meetingDetail: 'Room B204',
+  place: 'Room B204',
+  onlineLink: null,
   tutorName: 'Tutor',
   cancelLink: 'http://localhost:3000/api/registrations/cancel/abc'
 }
