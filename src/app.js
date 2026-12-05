@@ -8,6 +8,7 @@
  */
 import express from 'express'
 import registrationsRouter from './routes/registrations.routes.js'
+import sessionsRouter from './routes/sessions.routes.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +21,8 @@ const app = express()
 // Allow Express to read JSON data sent by clients
 app.use(express.json())
 app.use('/api/sessions', registrationsRouter)
+// STUD-15, 16, 18, 21: upcoming sessions, cancel registration, tutor profile, email cancel link
+app.use(sessionsRouter)
 // Simple root + health endpoints
 app.get('/', (_req, res) => res.json({ ok: true, message: 'Hello from CI/CD demo' }))
 app.get('/health', (_req, res) => res.status(200).send('OK'))

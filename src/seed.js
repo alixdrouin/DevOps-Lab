@@ -1,42 +1,113 @@
+// Dev-only script: fills the database with demo data for Postman (STUD-13, 15, 16, 17, 18, 21).
+// Run: node --env-file=.env src/seed.js
+// Safe on the shared Atlas database: it only deletes and recreates ITS OWN data
+// (users with an @seed.studymatch.fr email, and their sessions, subjects and registrations).
+import jwt from 'jsonwebtoken'
 import mongoose from 'mongoose'
-import Student from './models/Student.js'
-import StudySession from './models/StudySession.js'
+import User from './models/User.js'
+import Session from './models/Session.js'
 import Registration from './models/Registration.js'
+import Subject from './models/Subject.js'
+import { hashPassword } from './utils/password.js'
+import { todayString } from './utils/sessionTime.js'
+
+const SEED_EMAIL = /@seed\.studymatch\.fr$/
+const inDays = (n) => todayString(new Date(Date.now() + n * 24 * 3600 * 1000))
 
 await mongoose.connect(process.env.MONGODB_URI)
 
-// On vide les anciennes données de test pour éviter les doublons
-await Registration.deleteMany({})
-await StudySession.deleteMany({})
-await Student.deleteMany({})
+// Remove the previous demo data only
+const oldUserIds = await User.find({ email: SEED_EMAIL }).distinct('_id')
+const oldSessionIds = await Session.find({ tutorId: { $in: oldUserIds } }).distinct('_id')
+await Registration.deleteMany({ $or: [{ sessionId: { $in: oldSessionIds } }, { studentId: { $in: oldUserIds } }] })
+await Session.deleteMany({ _id: { $in: oldSessionIds } })
+await Subject.deleteMany({ userId: { $in: oldUserIds } })
+await User.deleteMany({ _id: { $in: oldUserIds } })
 
-const [tutor, alice, bob, carol, stranger] = await Student.insertMany([
-  { name: 'Tutor', email: 'tutor@test.fr', password: 'x', year: 4, major: 'Data' },
-  { name: 'Alice', email: 'alice@test.fr', password: 'x', year: 3, major: 'Data' },
-  { name: 'Bob', email: 'bob@test.fr', password: 'x', year: 2, major: 'Finance' },
-  { name: 'Carol', email: 'carol@test.fr', password: 'x', year: 2, major: 'Cyber' },
-  { name: 'Stranger', email: 'stranger@test.fr', password: 'x', year: 1, major: 'Civil' }
-])
-
-const session = await StudySession.create({
-  tutor: tutor._id,
-  subject: 'Calculus',
-  topic: 'Derivatives',
-  date: new Date(Date.now() + 7 * 24 * 3600 * 1000),
-  startTime: '14:00',
-  endTime: '16:00',
-  capacity: 5
+const now = new Date()
+const passwordHash = await hashPassword('Password123!')
+const user = (name, year, major, extra = {}) => ({
+  name,
+  email: `${name.toLowerCase()}@seed.studymatch.fr`,
+  passwordHash,
+  year,
+  major,
+  academicLevel: `A${year}`,
+  bio: '',
+  createdAt: now,
+  ...extra
 })
 
-await Registration.insertMany([
-  { session: session._id, student: alice._id, status: 'Confirmed' },
-  { session: session._id, student: bob._id, status: 'Confirmed' },
-  { session: session._id, student: carol._id, status: 'CancelledByLearner' }
+const people = [
+  user('Tutor', 4, 'Data', { bio: '4th-year Data student, I love explaining maths step by step.' }),
+  user('Alice', 3, 'Data'),
+  user('Bob', 2, 'Finance'),
+  user('Carol', 2, 'Cyber'),
+  user('Stranger', 1, 'Civil'),
+  user('Mariem', 5, 'Physics', { bio: 'Physics tutor.' })
+]
+const [tutor, alice, bob, carol, stranger, mariem] = (await User.insertMany(people)).map((x) => x._id)
+
+// Strong subjects (STUD-10), shown on the tutor profile (STUD-18)
+await Subject.insertMany([
+  { userId: tutor, name: 'Calculus', level: 'Advanced' },
+  { userId: tutor, name: 'Statistics', level: 'Intermediate' },
+  { userId: mariem, name: 'Physics', level: 'Advanced' }
 ])
 
-console.log({
-  tutorId: String(tutor._id),
-  strangerId: String(stranger._id),
-  sessionId: String(session._id)
+const session = (tutorId, subject, topic, date, time, endTime, maxSeats, extra = {}) => ({
+  tutorId,
+  subject,
+  topic,
+  description: '',
+  date,
+  time,
+  endTime,
+  academicLevel: 'A3',
+  place: null,
+  onlineLink: null,
+  maxSeats,
+  status: 'Active',
+  ...extra
 })
+
+const [calculus, statistics, physics] = (await Session.insertMany([
+  // Upcoming, 2/5 seats taken
+  session(tutor, 'Calculus', 'Derivatives', inDays(7), '14:00', '16:00', 5, { place: 'Room B204, ESILV' }),
+  // Upcoming and FULL (2/2)
+  session(tutor, 'Statistics', 'Hypothesis tests', inDays(3), '10:00', '12:00', 2, { onlineLink: 'https://meet.example.com/stats' }),
+  // Upcoming, 1/10 (Stranger): used for the confirmation email demo (STUD-21)
+  session(mariem, 'Physics', 'Mechanics', inDays(2), '18:00', '19:30', 10, { onlineLink: 'https://meet.example.com/physics' }),
+  // Past: must NOT be listed
+  session(tutor, 'Algebra', 'Matrices', inDays(-3), '09:00', '10:00', 5, { place: 'Room A101' }),
+  // Cancelled: must NOT be listed
+  session(mariem, 'Chemistry', 'Atoms', inDays(5), '15:00', '16:00', 5, { place: 'Room C3', status: 'Cancelled' })
+])).map((x) => x._id)
+
+const registration = (sessionId, studentId, status = 'Confirmed') => ({ sessionId, studentId, status })
+const r = (await Registration.insertMany([
+  registration(calculus, alice),
+  registration(calculus, bob),
+  registration(calculus, carol, 'CancelledByLearner'),
+  registration(statistics, alice),
+  registration(statistics, bob),
+  registration(physics, stranger)
+])).map((x) => x._id)
+
+// JWT like the ones the login returns (subject = user id), for the routes that need a logged-in user
+const token = (id) => process.env.JWT_SECRET
+  ? jwt.sign({}, process.env.JWT_SECRET, { algorithm: 'HS256', subject: String(id), expiresIn: '7d' })
+  : 'JWT_SECRET missing in .env'
+
+console.table({
+  tutorId: String(tutor),
+  sessionId: String(calculus), // Calculus (STUD-13 + STUD-15)
+  fullSessionId: String(statistics), // Statistics, full
+  physicsDate: inDays(2), // STUD-17 date filter
+  physicsRegistrationId: String(r[5]) // for src/scripts/send-test-email.js (STUD-21)
+})
+console.log('\nPostman variables (tokens valid 7 days):')
+console.log(`tutorToken    = ${token(tutor)}`)
+console.log(`aliceToken    = ${token(alice)}`)
+console.log(`strangerToken = ${token(stranger)}`)
 await mongoose.disconnect()

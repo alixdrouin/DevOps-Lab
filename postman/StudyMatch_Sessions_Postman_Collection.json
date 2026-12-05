@@ -1,0 +1,507 @@
+{
+  "info": {
+    "name": "StudyMatch - STUD-13, 15, 16, 17, 18, 21",
+    "description": "1. `node --env-file=.env src/seed.js` and paste the printed ids and tokens into the collection variables.\n2. `node --env-file=.env src/scripts/send-test-email.js <physicsRegistrationId>` (STUD-21): the email is printed in the terminal, paste the cancel link into the `cancelLink` variable.\n3. Start the server (`node --env-file=.env src/index.js`) and run the folders in order.\nRe-run steps 1 and 2 before each full run (cancellations change the data).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "tutorId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "sessionId",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "physicsDate",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "tutorToken",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "aliceToken",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "strangerToken",
+      "value": "PASTE_FROM_SEED"
+    },
+    {
+      "key": "cancelLink",
+      "value": "PASTE_FROM_send-test-email.js"
+    }
+  ],
+  "item": [
+    {
+      "name": "STUD-16 See upcoming sessions",
+      "item": [
+        {
+          "name": "1.1 List upcoming sessions (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json().sessions;",
+                  "pm.test('Sorted by date (soonest first)', () => {",
+                  "  const t = s.map(x => new Date(x.startsAt).getTime());",
+                  "  pm.expect(t).to.eql([...t].sort((a, b) => a - b));",
+                  "});",
+                  "pm.test('Past (Algebra) and cancelled (Chemistry) sessions are hidden', () => {",
+                  "  const subjects = s.map(x => x.subject);",
+                  "  pm.expect(subjects).to.not.include('Algebra');",
+                  "  pm.expect(subjects).to.not.include('Chemistry');",
+                  "});",
+                  "pm.test('Each session shows subject, date, time, tutor and remaining seats', () => {",
+                  "  s.forEach(x => pm.expect(x).to.include.all.keys('subject', 'date', 'time', 'endTime', 'tutor', 'maxSeats', 'remainingSeats', 'isFull'));",
+                  "  s.forEach(x => pm.expect(x.tutor.name).to.be.a('string'));",
+                  "});",
+                  "pm.test('Full session is marked (Statistics: isFull = true, 0 seat left)', () => {",
+                  "  const stats = s.find(x => x.subject === 'Statistics');",
+                  "  pm.expect(stats.isFull).to.eql(true);",
+                  "  pm.expect(stats.remainingSeats).to.eql(0);",
+                  "});",
+                  "pm.test('Place / online link are not public', () => { pm.expect(pm.response.text()).to.not.include('Room B204'); pm.expect(pm.response.text()).to.not.include('meet.example.com'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "STUD-17 Filter sessions",
+      "item": [
+        {
+          "name": "1.2 Filter by subject (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Only Calculus (case-insensitive)', () => { const s = pm.response.json().sessions; pm.expect(s.length).to.be.above(0); s.forEach(x => pm.expect(x.subject).to.eql('Calculus')); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions?subject=calculus"
+          }
+        },
+        {
+          "name": "1.3 Filter by subject + date (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Physics on that day', () => { const s = pm.response.json().sessions; pm.expect(s.length).to.be.above(0); s.forEach(x => { pm.expect(x.subject).to.eql('Physics'); pm.expect(x.date).to.eql(pm.variables.get('physicsDate')); }); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions?subject=Physics&date={{physicsDate}}"
+          }
+        },
+        {
+          "name": "1.4 No match (200 + message)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Empty list + message', () => { pm.expect(pm.response.json().sessions).to.eql([]); pm.expect(pm.response.json().message).to.eql('No sessions match your filters'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions?subject=Nothing"
+          }
+        },
+        {
+          "name": "1.5 Invalid date (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Invalid date', () => pm.expect(pm.response.json().error).to.eql('Invalid date'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions?date=2026-13-45"
+          }
+        }
+      ]
+    },
+    {
+      "name": "STUD-18 View a tutor's profile",
+      "item": [
+        {
+          "name": "2.1 Tutor profile (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const p = pm.response.json();",
+                  "pm.test('Shows name, year, major, bio and subjects', () => pm.expect(p).to.include.all.keys('name', 'year', 'major', 'bio', 'subjects'));",
+                  "pm.test('Lists the tutor upcoming sessions', () => {",
+                  "  pm.expect(p.upcomingSessions.length).to.be.above(0);",
+                  "  p.upcomingSessions.forEach(x => pm.expect(x.tutor.id).to.eql(pm.variables.get('tutorId')));",
+                  "});",
+                  "pm.test('Strong subjects with level', () => pm.expect(p.subjects).to.deep.include({ name: 'Calculus', level: 'Advanced' }));",
+                  "pm.test('No email / passwordHash', () => { pm.expect(p).to.not.have.property('email'); pm.expect(p).to.not.have.property('passwordHash'); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/tutors/{{tutorId}}"
+          }
+        },
+        {
+          "name": "2.2 Invalid tutor id (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/tutors/abc"
+          }
+        },
+        {
+          "name": "2.3 Unknown tutor (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/tutors/64b7f0c2a1b2c3d4e5f6ffff"
+          }
+        }
+      ]
+    },
+    {
+      "name": "STUD-13 + STUD-15 Registered students / Cancel my registration",
+      "item": [
+        {
+          "name": "3.0 Another user cannot see the list (403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{aliceToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/registrations"
+          }
+        },
+        {
+          "name": "3.1 Before: Alice is registered to Calculus (tutor view)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Alice is in the list', () => pm.expect(pm.response.json().students.map(s => s.name)).to.include('Alice'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tutorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/registrations"
+          }
+        },
+        {
+          "name": "3.2 Alice cancels Calculus (200, seat freed)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Seat available again (1/5 taken, 4 remaining)', () => pm.expect(pm.response.json().seats).to.eql({ taken: 1, max: 5, remaining: 4 }));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{aliceToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "3.3 After: Alice is no longer registered (tutor view)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Alice is gone', () => pm.expect(pm.response.json().students.map(s => s.name)).to.not.include('Alice'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{tutorToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/registrations"
+          }
+        },
+        {
+          "name": "3.4 After: the seat is free for other students",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Calculus has 4 seats left', () => pm.expect(pm.response.json().sessions.find(x => x.subject === 'Calculus').remainingSeats).to.eql(4));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions"
+          }
+        },
+        {
+          "name": "3.5 Cancel again (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{aliceToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "3.6 Not registered (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{strangerToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        },
+        {
+          "name": "3.7 Not logged in (401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/sessions/{{sessionId}}/register"
+          }
+        }
+      ]
+    },
+    {
+      "name": "STUD-21 Confirmation email: cancel link",
+      "item": [
+        {
+          "name": "4.1 Cancel link: confirmation page (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Asks for confirmation', () => pm.expect(pm.response.text()).to.include('Cancel your registration?'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{cancelLink}}"
+          }
+        },
+        {
+          "name": "4.2 Cancel link: confirm cancellation (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Physics seat freed', () => pm.expect(pm.response.json().seats.taken).to.eql(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{cancelLink}}"
+          }
+        },
+        {
+          "name": "4.3 Cancel link reused (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{cancelLink}}"
+          }
+        }
+      ]
+    }
+  ]
+}
