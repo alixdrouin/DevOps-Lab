@@ -1,7 +1,9 @@
 import request from 'supertest'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import app from '../src/app.js'
-import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
+import mongoose from 'mongoose'
+import User from '../src/models/User.js'
+import Session from '../src/models/Session.js'
 import { todayString } from '../src/utils/sessionTime.js'
 
 // STUD-17 filters are now handled by the single GET /api/sessions route (STUD-16).
@@ -17,30 +19,29 @@ describe('STUD-17 - Filter Sessions', () => {
   const mine = (res) => res.body.sessions.filter((s) => String(s.tutor.id) === String(tutorId))
 
   async function cleanUp () {
-    const db = getDatabase()
-    const tutor = await db.collection('users').findOne({ email: 'tutor@stud17-test.fr' })
+    const tutor = await User.findOne({ email: 'tutor@stud17-test.fr' }).lean()
     if (tutor) {
-      await db.collection('sessions').deleteMany({ tutorId: tutor._id })
-      await db.collection('users').deleteOne({ _id: tutor._id })
+      await Session.deleteMany({ tutorId: tutor._id })
+      await User.deleteOne({ _id: tutor._id })
     }
   }
 
   beforeAll(async () => {
-    await connectDatabase()
+    if (!process.env.MONGODB_URI?.endsWith('/studymatch_test')) throw new Error('Tests must use studymatch_test')
+    await mongoose.connect(process.env.MONGODB_URI)
     await cleanUp()
-    const db = getDatabase()
-    tutorId = (await db.collection('users').insertOne({ name: 'Filter Tutor', email: 'tutor@stud17-test.fr', passwordHash: 'x', createdAt: new Date() })).insertedId
-    const s = (subject, date) => ({ tutorId, subject, date, time: '10:00', endTime: '11:00', maxSeats: 5, status: 'Active', createdAt: new Date() })
-    await db.collection('sessions').insertMany([
+    tutorId = (await User.create({ name: 'Filter Tutor', email: 'tutor@stud17-test.fr', passwordHash: 'x' }))._id
+    const s = (subject, date) => ({ tutorId, subject, date, time: '10:00', endTime: '11:00', place: 'Room A1', maxSeats: 5 })
+    await Session.insertMany([
       s(MATH, inDays(10)),
       s(PHYSICS, inDays(11)),
       s(MATH, inDays(12))
     ])
-  })
+  }, 30000)
 
   afterAll(async () => {
     await cleanUp()
-    await closeDatabase()
+    await mongoose.disconnect()
   })
 
   it('returns all sessions without filters', async () => {

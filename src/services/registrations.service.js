@@ -1,4 +1,6 @@
-import { getDatabase } from '../config/database.js'
+import Session from '../models/Session.js'
+import Registration from '../models/Registration.js'
+import User from '../models/User.js'
 import { HttpError } from '../utils/HttpError.js'
 import { toObjectId } from '../utils/objectId.js'
 
@@ -9,11 +11,7 @@ export async function getRegisteredStudents (sessionId, requesterId) {
   const id = toObjectId(sessionId)
   if (!id) throw new HttpError(400, 'Invalid session id')
 
-  const db = getDatabase()
-  const session = await db.collection('sessions').findOne(
-    { _id: id },
-    { projection: { tutorId: 1, maxSeats: 1 } }
-  )
+  const session = await Session.findById(id).select('tutorId maxSeats').lean()
   if (!session) throw new HttpError(404, 'Session not found')
 
   // Authorization: only the tutor of this session
@@ -22,17 +20,11 @@ export async function getRegisteredStudents (sessionId, requesterId) {
   }
 
   // Only seats actually taken (Confirmed) count; cancelled registrations free the seat
-  const registrations = await db.collection('registrations')
-    .find({ sessionId: id, status: 'Confirmed' })
-    .sort({ registeredAt: 1 })
-    .toArray()
+  const registrations = await Registration.find({ sessionId: id }).confirmed().sort({ registeredAt: 1 }).lean()
 
-  const users = await db.collection('users')
-    .find(
-      { _id: { $in: registrations.map((r) => r.studentId) } },
-      { projection: { name: 1, year: 1, major: 1 } } // never email / passwordHash
-    )
-    .toArray()
+  const users = await User.find({ _id: { $in: registrations.map((r) => r.studentId) } })
+    .select('name year major') // never email / passwordHash
+    .lean()
   const byId = new Map(users.map((u) => [String(u._id), u]))
 
   const students = registrations

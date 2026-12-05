@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
-import { getDatabase } from '../config/database.js'
+import Session from '../models/Session.js'
+import Registration from '../models/Registration.js'
+import User from '../models/User.js'
 import { HttpError } from '../utils/HttpError.js'
 import { toObjectId } from '../utils/objectId.js'
 import { getSessionStart } from '../utils/sessionTime.js'
@@ -18,8 +20,7 @@ export function buildCancelLink (token) {
 }
 
 async function seatsInfo (session) {
-  const taken = await getDatabase().collection('registrations')
-    .countDocuments({ sessionId: session._id, status: 'Confirmed' })
+  const taken = await Registration.countDocuments({ sessionId: session._id }).confirmed()
   const max = Number(session.maxSeats) || 0
   return { taken, max, remaining: Math.max(max - taken, 0) }
 }
@@ -28,8 +29,8 @@ async function seatsInfo (session) {
  * STUD-21 - Sends the registration confirmation email.
  * To call right after a registration is created (registration route, STUD-14):
  *
- *   const { insertedId } = await db.collection('registrations').insertOne({ sessionId, studentId, status: 'Confirmed', ... })
- *   await notifyRegistrationConfirmed(insertedId)
+ *   const registration = await Registration.create({ sessionId, studentId })
+ *   await notifyRegistrationConfirmed(registration._id)
  *
  * Generates a single-use cancel link (only its hash is stored, in `cancelTokenHash`).
  * An email failure never breaks the registration (SDD 6.3): it is logged and 'failed' is returned.
@@ -39,25 +40,21 @@ export async function notifyRegistrationConfirmed (registrationId) {
   const id = toObjectId(registrationId)
   if (!id) throw new HttpError(400, 'Invalid registration id')
 
-  const db = getDatabase()
-  const registration = await db.collection('registrations').findOne({ _id: id, status: 'Confirmed' })
+  const registration = await Registration.findOne({ _id: id }).confirmed().lean()
   const [student, session] = registration
     ? await Promise.all([
-      db.collection('users').findOne({ _id: registration.studentId }, { projection: { name: 1, email: 1 } }),
-      db.collection('sessions').findOne({ _id: registration.sessionId })
+      User.findById(registration.studentId).select('name email').lean(),
+      Session.findById(registration.sessionId).lean()
     ])
     : []
   if (!registration || !student || !session) throw new HttpError(404, 'Registration not found')
 
   const tutor = toObjectId(session.tutorId)
-    ? await db.collection('users').findOne({ _id: toObjectId(session.tutorId) }, { projection: { name: 1 } })
+    ? await User.findById(session.tutorId).select('name').lean()
     : null
 
   const cancelToken = crypto.randomBytes(32).toString('hex')
-  await db.collection('registrations').updateOne(
-    { _id: id },
-    { $set: { cancelTokenHash: hashToken(cancelToken), updatedAt: new Date() } }
-  )
+  await Registration.updateOne({ _id: id }, { $set: { cancelTokenHash: hashToken(cancelToken) } })
   const cancelLink = buildCancelLink(cancelToken)
 
   let email = 'failed'
@@ -83,16 +80,16 @@ export async function notifyRegistrationConfirmed (registrationId) {
 
 // Marks a Confirmed registration as cancelled by the student: the seat is freed
 async function cancelConfirmedRegistration (registration) {
-  const db = getDatabase()
-  const session = await db.collection('sessions').findOne({ _id: registration.sessionId })
+  const session = await Session.findById(registration.sessionId).lean()
   if (!session) throw new HttpError(404, 'Session not found')
   if (getSessionStart(session) <= new Date()) {
     throw new HttpError(409, 'This session has already started and can no longer be cancelled')
   }
 
-  await db.collection('registrations').updateOne(
+  // updatedAt (cancellation date) is set by Mongoose timestamps
+  await Registration.updateOne(
     { _id: registration._id, status: 'Confirmed' },
-    { $set: { status: 'CancelledByLearner', updatedAt: new Date() }, $unset: { cancelTokenHash: '' } }
+    { $set: { status: 'CancelledByLearner' }, $unset: { cancelTokenHash: '' } }
   )
 
   return {
@@ -109,8 +106,7 @@ export async function cancelRegistration (sessionId, studentId) {
   if (!id) throw new HttpError(400, 'Invalid session id')
   const student = toObjectId(studentId)
 
-  const registration = student && await getDatabase().collection('registrations')
-    .findOne({ sessionId: id, studentId: student, status: 'Confirmed' })
+  const registration = student && await Registration.findOne({ sessionId: id, studentId: student }).confirmed().lean()
   if (!registration) throw new HttpError(404, 'You have no active registration for this session')
   return cancelConfirmedRegistration(registration)
 }
@@ -118,10 +114,8 @@ export async function cancelRegistration (sessionId, studentId) {
 // STUD-21 - Cancel link from the confirmation email (no login needed, the token proves ownership)
 export async function findRegistrationByCancelToken (token) {
   if (!CANCEL_TOKEN_PATTERN.test(String(token))) throw new HttpError(404, 'Invalid or expired cancel link')
-  const db = getDatabase()
-  const registration = await db.collection('registrations')
-    .findOne({ cancelTokenHash: hashToken(token), status: 'Confirmed' })
-  const session = registration && await db.collection('sessions').findOne({ _id: registration.sessionId })
+  const registration = await Registration.findOne({ cancelTokenHash: hashToken(token) }).confirmed().lean()
+  const session = registration && await Session.findById(registration.sessionId).lean()
   if (!registration || !session) throw new HttpError(404, 'Invalid or expired cancel link')
   return { registration, session }
 }

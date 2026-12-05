@@ -1,9 +1,12 @@
 import request from 'supertest'
 import jwt from 'jsonwebtoken'
-import { ObjectId } from 'mongodb'
+import mongoose from 'mongoose'
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import app from '../src/app.js'
-import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
+import User from '../src/models/User.js'
+import Session from '../src/models/Session.js'
+import Registration from '../src/models/Registration.js'
+import Subject from '../src/models/Subject.js'
 import { todayString } from '../src/utils/sessionTime.js'
 import { getTestEmails, clearTestEmails } from '../src/services/email.service.js'
 import { notifyRegistrationConfirmed } from '../src/services/bookings.service.js'
@@ -17,64 +20,60 @@ const inDays = (n) => todayString(new Date(Date.now() + n * 24 * 3600 * 1000))
 const bearer = (id) => `Bearer ${jwt.sign({}, process.env.JWT_SECRET, { algorithm: 'HS256', subject: String(id), expiresIn: '1h' })}`
 const mine = (sessions) => sessions.filter((s) => String(s.tutor.id) === String(tutor))
 
-let db, users, sessions, subjects, registrations
+const ObjectId = mongoose.Types.ObjectId
 let tutor, alice, bob, stranger
 let calculus, statistics, past
 
 async function cleanUp () {
-  const ids = (await users.find({ email: EMAIL }).toArray()).map((u) => u._id)
-  const sessionIds = (await sessions.find({ tutorId: { $in: ids } }).toArray()).map((s) => s._id)
-  await registrations.deleteMany({ $or: [{ sessionId: { $in: sessionIds } }, { studentId: { $in: ids } }] })
-  await sessions.deleteMany({ _id: { $in: sessionIds } })
-  await subjects.deleteMany({ userId: { $in: ids } })
-  await users.deleteMany({ _id: { $in: ids } })
+  const ids = await User.find({ email: EMAIL }).distinct('_id')
+  const sessionIds = await Session.find({ tutorId: { $in: ids } }).distinct('_id')
+  await Registration.deleteMany({ $or: [{ sessionId: { $in: sessionIds } }, { studentId: { $in: ids } }] })
+  await Session.deleteMany({ _id: { $in: sessionIds } })
+  await Subject.deleteMany({ userId: { $in: ids } })
+  await User.deleteMany({ _id: { $in: ids } })
 }
 
 const confirm = (sessionId, studentId, status = 'Confirmed') =>
-  registrations.insertOne({ sessionId, studentId, status, registeredAt: new Date(), updatedAt: new Date() })
-    .then((r) => r.insertedId)
+  Registration.create({ sessionId, studentId, status }).then((r) => r._id)
+const ids = (docs) => docs.map((d) => d._id)
 
 async function seed () {
   await cleanUp()
-  const now = new Date()
-  const u = (name, year, major, extra = {}) => ({ name, email: `${name.toLowerCase()}@kf-test.fr`, passwordHash: 'x', year, major, createdAt: now, ...extra })
-  ;[tutor, alice, bob, stranger] = Object.values((await users.insertMany([
+  const u = (name, year, major, extra = {}) => ({ name, email: `${name.toLowerCase()}@kf-test.fr`, passwordHash: 'x', year, major, ...extra })
+  ;[tutor, alice, bob, stranger] = ids(await User.insertMany([
     u('Tutor', 4, 'Data', { bio: 'I love maths' }),
     u('Alice', 3, 'Data'),
     u('Bob', 2, 'Finance'),
     u('Stranger', 1, 'Civil')
-  ])).insertedIds)
+  ]))
 
-  await subjects.insertMany([
-    { userId: tutor, name: 'Calculus', level: 'Advanced', createdAt: now },
-    { userId: tutor, name: 'Statistics', level: 'Intermediate', createdAt: now }
+  await Subject.insertMany([
+    { userId: tutor, name: 'Calculus', level: 'Advanced' },
+    { userId: tutor, name: 'Statistics', level: 'Intermediate' }
   ])
 
   const s = (subject, date, time, endTime, maxSeats, extra = {}) =>
-    ({ tutorId: tutor, subject, date, time, endTime, maxSeats, place: null, onlineLink: null, status: 'Active', createdAt: now, updatedAt: now, ...extra })
-  ;[calculus, statistics, past] = Object.values((await sessions.insertMany([
+    ({ tutorId: tutor, subject, date, time, endTime, maxSeats, place: 'Room A1', status: 'Active', ...extra })
+  ;[calculus, statistics, past] = ids(await Session.insertMany([
     s('Calculus', inDays(7), '14:00', '16:00', 5, { place: 'Room B204' }),
-    s('Statistics', inDays(3), '10:00', '12:00', 1, { onlineLink: 'https://meet.example.com/x' }),
+    s('Statistics', inDays(3), '10:00', '12:00', 1, { place: null, onlineLink: 'https://meet.example.com/x' }),
     s('Algebra', inDays(-3), '09:00', '10:00', 5),
     s('Chemistry', inDays(5), '15:00', '16:00', 5, { status: 'Cancelled' })
-  ])).insertedIds)
+  ]))
 
   await confirm(calculus, alice)
   await confirm(statistics, alice) // Statistics is now full (1/1)
 }
 
 beforeAll(async () => {
-  await connectDatabase()
-  db = getDatabase()
-  users = db.collection('users')
-  sessions = db.collection('sessions')
-  subjects = db.collection('subjects')
-  registrations = db.collection('registrations')
-})
+  if (!process.env.MONGODB_URI?.endsWith('/studymatch_test')) throw new Error('Tests must use studymatch_test')
+  await mongoose.connect(process.env.MONGODB_URI)
+  await Registration.syncIndexes() // unique index on Confirmed registrations
+}, 30000)
 
 afterAll(async () => {
   await cleanUp()
-  await closeDatabase()
+  await mongoose.disconnect()
 })
 
 beforeEach(async () => {
@@ -94,7 +93,7 @@ describe('STUD-13 See registered students - GET /api/sessions/:id/registrations'
   })
 
   it('returns an empty list when nobody registered', async () => {
-    await registrations.deleteMany({ sessionId: calculus })
+    await Registration.deleteMany({ sessionId: calculus })
     const res = await request(app).get(`/api/sessions/${calculus}/registrations`).set('Authorization', bearer(tutor))
     expect(res.body).toMatchObject({ seats: { taken: 0, max: 5 }, students: [] })
   })
@@ -160,7 +159,7 @@ describe('STUD-21 Registration confirmation email - notifyRegistrationConfirmed(
   it('stores only a hash of the cancel token', async () => {
     const registrationId = await confirm(calculus, bob)
     const { cancelLink } = await notifyRegistrationConfirmed(String(registrationId))
-    const stored = await registrations.findOne({ _id: registrationId })
+    const stored = await Registration.findById(registrationId).select('+cancelTokenHash').lean()
     expect(stored.cancelTokenHash).toMatch(/^[a-f0-9]{64}$/)
     expect(stored.cancelTokenHash).not.toBe(cancelLink.split('/').pop())
   })
@@ -185,7 +184,7 @@ describe('STUD-21 Registration confirmation email - notifyRegistrationConfirmed(
     const done = await request(app).post(path).set('Accept', 'application/json')
     expect(done.status).toBe(200)
     expect(done.body.seats).toEqual({ taken: 1, max: 5, remaining: 4 })
-    expect((await registrations.findOne({ _id: registrationId })).status).toBe('CancelledByLearner')
+    expect((await Registration.findById(registrationId).lean()).status).toBe('CancelledByLearner')
 
     const reused = await request(app).post(path).set('Accept', 'application/json')
     expect(reused.status).toBe(404)
@@ -203,7 +202,7 @@ describe('STUD-15 Cancel my registration - DELETE /api/sessions/:id/register (FR
     expect(res.status).toBe(200)
     expect(res.body.seats).toEqual({ taken: 0, max: 1, remaining: 1 })
 
-    const reg = await registrations.findOne({ sessionId: statistics, studentId: alice })
+    const reg = await Registration.findOne({ sessionId: statistics, studentId: alice }).lean()
     expect(reg.status).toBe('CancelledByLearner')
 
     // The session is no longer full in the public list
@@ -216,7 +215,7 @@ describe('STUD-15 Cancel my registration - DELETE /api/sessions/:id/register (FR
 
   it('the cancelled registration is no longer a Confirmed one (what "My registrations" lists)', async () => {
     await request(app).delete(`/api/sessions/${calculus}/register`).set('Authorization', bearer(alice))
-    const confirmed = await registrations.find({ studentId: alice, status: 'Confirmed' }).toArray()
+    const confirmed = await Registration.find({ studentId: alice }).confirmed().lean()
     expect(confirmed.map((r) => String(r.sessionId))).toEqual([String(statistics)])
   })
 

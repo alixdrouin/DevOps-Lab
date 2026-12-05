@@ -1,4 +1,5 @@
-import { getDatabase } from '../config/database.js'
+import User from '../models/User.js'
+import Subject from '../models/Subject.js'
 import { listUpcomingSessions } from './sessions.service.js'
 import { HttpError } from '../utils/HttpError.js'
 import { toObjectId } from '../utils/objectId.js'
@@ -11,18 +12,12 @@ export async function getTutorProfile (tutorId) {
   const id = toObjectId(tutorId)
   if (!id) throw new HttpError(400, 'Invalid tutor id')
 
-  const db = getDatabase()
-  const tutor = await db.collection('users').findOne(
-    { _id: id },
-    { projection: { name: 1, year: 1, major: 1, academicLevel: 1, bio: 1 } }
-  )
+  // email and passwordHash are not selected
+  const tutor = await User.findById(id).select('name year major academicLevel bio').lean()
   if (!tutor) throw new HttpError(404, 'Tutor not found')
 
   const [subjects, upcomingSessions] = await Promise.all([
-    db.collection('subjects')
-      .find({ userId: id }, { projection: { name: 1, level: 1 } })
-      .sort({ name: 1 })
-      .toArray(),
+    Subject.find().ofUser(id).select('name level').sort({ name: 1 }).lean(),
     listUpcomingSessions({ tutorId: id })
   ])
 

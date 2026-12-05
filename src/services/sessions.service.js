@@ -1,20 +1,9 @@
-import { getDatabase } from '../config/database.js'
+import Session from '../models/Session.js'
+import Registration from '../models/Registration.js'
+import User from '../models/User.js'
 import { HttpError } from '../utils/HttpError.js'
 import { toObjectId } from '../utils/objectId.js'
 import { getSessionStart, todayString, isValidDay } from '../utils/sessionTime.js'
-
-/**
- * Number of Confirmed registrations per session.
- * @returns {Promise<Map<string, number>>} sessionId -> seats taken
- */
-export async function countConfirmedBySession (sessionIds) {
-  if (sessionIds.length === 0) return new Map()
-  const rows = await getDatabase().collection('registrations').aggregate([
-    { $match: { sessionId: { $in: sessionIds }, status: 'Confirmed' } },
-    { $group: { _id: '$sessionId', count: { $sum: 1 } } }
-  ]).toArray()
-  return new Map(rows.map((r) => [String(r._id), r.count]))
-}
 
 /**
  * Names of users, by id (never email / passwordHash).
@@ -23,9 +12,7 @@ export async function countConfirmedBySession (sessionIds) {
 export async function findUserNames (userIds) {
   const ids = [...new Set(userIds.map(String))].map(toObjectId).filter(Boolean)
   if (ids.length === 0) return new Map()
-  const users = await getDatabase().collection('users')
-    .find({ _id: { $in: ids } }, { projection: { name: 1 } })
-    .toArray()
+  const users = await User.find({ _id: { $in: ids } }).select('name').lean()
   return new Map(users.map((u) => [String(u._id), u.name]))
 }
 
@@ -84,8 +71,7 @@ export function parseSessionFilters ({ subject, date } = {}) {
  */
 export async function listUpcomingSessions ({ tutorId, subject, date, now = new Date() } = {}) {
   const today = todayString(now)
-  // Sessions published without a status (STUD-11) count as Active
-  const filter = { status: { $ne: 'Cancelled' }, date: { $gte: today } }
+  const filter = { date: { $gte: today } }
   if (date) {
     if (date < today) return []
     filter.date = date
@@ -93,7 +79,8 @@ export async function listUpcomingSessions ({ tutorId, subject, date, now = new 
   if (subject) filter.subject = subject
   if (tutorId) filter.tutorId = toObjectId(tutorId)
 
-  const sessions = await getDatabase().collection('sessions').find(filter).toArray()
+  // Sessions published without a status count as Active
+  const sessions = await Session.find(filter).notCancelled().lean()
 
   // Today's sessions that already started are past too
   const upcoming = sessions
@@ -101,7 +88,7 @@ export async function listUpcomingSessions ({ tutorId, subject, date, now = new 
     .sort((a, b) => getSessionStart(a) - getSessionStart(b))
 
   const [taken, names] = await Promise.all([
-    countConfirmedBySession(upcoming.map((s) => s._id)),
+    Registration.countConfirmedBySession(upcoming.map((s) => s._id)),
     findUserNames(upcoming.map((s) => s.tutorId).filter(Boolean))
   ])
   return upcoming.map((s) => toPublicSession(s, names.get(String(s.tutorId)), taken.get(String(s._id)) || 0))

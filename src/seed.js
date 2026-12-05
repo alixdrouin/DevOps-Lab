@@ -3,27 +3,26 @@
 // Safe on the shared Atlas database: it only deletes and recreates ITS OWN data
 // (users with an @seed.studymatch.fr email, and their sessions, subjects and registrations).
 import jwt from 'jsonwebtoken'
-import { connectDatabase, getDatabase, closeDatabase } from './config/database.js'
+import mongoose from 'mongoose'
+import User from './models/User.js'
+import Session from './models/Session.js'
+import Registration from './models/Registration.js'
+import Subject from './models/Subject.js'
 import { hashPassword } from './utils/password.js'
 import { todayString } from './utils/sessionTime.js'
 
 const SEED_EMAIL = /@seed\.studymatch\.fr$/
 const inDays = (n) => todayString(new Date(Date.now() + n * 24 * 3600 * 1000))
 
-await connectDatabase()
-const db = getDatabase()
-const users = db.collection('users')
-const sessions = db.collection('sessions')
-const subjects = db.collection('subjects')
-const registrations = db.collection('registrations')
+await mongoose.connect(process.env.MONGODB_URI)
 
 // Remove the previous demo data only
-const oldUserIds = (await users.find({ email: SEED_EMAIL }, { projection: { _id: 1 } }).toArray()).map((u) => u._id)
-const oldSessionIds = (await sessions.find({ tutorId: { $in: oldUserIds } }, { projection: { _id: 1 } }).toArray()).map((s) => s._id)
-await registrations.deleteMany({ $or: [{ sessionId: { $in: oldSessionIds } }, { studentId: { $in: oldUserIds } }] })
-await sessions.deleteMany({ _id: { $in: oldSessionIds } })
-await subjects.deleteMany({ userId: { $in: oldUserIds } })
-await users.deleteMany({ _id: { $in: oldUserIds } })
+const oldUserIds = await User.find({ email: SEED_EMAIL }).distinct('_id')
+const oldSessionIds = await Session.find({ tutorId: { $in: oldUserIds } }).distinct('_id')
+await Registration.deleteMany({ $or: [{ sessionId: { $in: oldSessionIds } }, { studentId: { $in: oldUserIds } }] })
+await Session.deleteMany({ _id: { $in: oldSessionIds } })
+await Subject.deleteMany({ userId: { $in: oldUserIds } })
+await User.deleteMany({ _id: { $in: oldUserIds } })
 
 const now = new Date()
 const passwordHash = await hashPassword('Password123!')
@@ -47,14 +46,13 @@ const people = [
   user('Stranger', 1, 'Civil'),
   user('Mariem', 5, 'Physics', { bio: 'Physics tutor.' })
 ]
-const { insertedIds: u } = await users.insertMany(people)
-const [tutor, alice, bob, carol, stranger, mariem] = Object.values(u)
+const [tutor, alice, bob, carol, stranger, mariem] = (await User.insertMany(people)).map((x) => x._id)
 
 // Strong subjects (STUD-10), shown on the tutor profile (STUD-18)
-await subjects.insertMany([
-  { userId: tutor, name: 'Calculus', level: 'Advanced', createdAt: now },
-  { userId: tutor, name: 'Statistics', level: 'Intermediate', createdAt: now },
-  { userId: mariem, name: 'Physics', level: 'Advanced', createdAt: now }
+await Subject.insertMany([
+  { userId: tutor, name: 'Calculus', level: 'Advanced' },
+  { userId: tutor, name: 'Statistics', level: 'Intermediate' },
+  { userId: mariem, name: 'Physics', level: 'Advanced' }
 ])
 
 const session = (tutorId, subject, topic, date, time, endTime, maxSeats, extra = {}) => ({
@@ -70,12 +68,10 @@ const session = (tutorId, subject, topic, date, time, endTime, maxSeats, extra =
   onlineLink: null,
   maxSeats,
   status: 'Active',
-  createdAt: now,
-  updatedAt: now,
   ...extra
 })
 
-const { insertedIds: s } = await sessions.insertMany([
+const [calculus, statistics, physics] = (await Session.insertMany([
   // Upcoming, 2/5 seats taken
   session(tutor, 'Calculus', 'Derivatives', inDays(7), '14:00', '16:00', 5, { place: 'Room B204, ESILV' }),
   // Upcoming and FULL (2/2)
@@ -86,18 +82,17 @@ const { insertedIds: s } = await sessions.insertMany([
   session(tutor, 'Algebra', 'Matrices', inDays(-3), '09:00', '10:00', 5, { place: 'Room A101' }),
   // Cancelled: must NOT be listed
   session(mariem, 'Chemistry', 'Atoms', inDays(5), '15:00', '16:00', 5, { place: 'Room C3', status: 'Cancelled' })
-])
-const [calculus, statistics, physics] = Object.values(s)
+])).map((x) => x._id)
 
-const registration = (sessionId, studentId, status = 'Confirmed') => ({ sessionId, studentId, status, registeredAt: now, updatedAt: now })
-const { insertedIds: r } = await registrations.insertMany([
+const registration = (sessionId, studentId, status = 'Confirmed') => ({ sessionId, studentId, status })
+const r = (await Registration.insertMany([
   registration(calculus, alice),
   registration(calculus, bob),
   registration(calculus, carol, 'CancelledByLearner'),
   registration(statistics, alice),
   registration(statistics, bob),
   registration(physics, stranger)
-])
+])).map((x) => x._id)
 
 // JWT like the ones the login returns (subject = user id), for the routes that need a logged-in user
 const token = (id) => process.env.JWT_SECRET
@@ -115,4 +110,4 @@ console.log('\nPostman variables (tokens valid 7 days):')
 console.log(`tutorToken    = ${token(tutor)}`)
 console.log(`aliceToken    = ${token(alice)}`)
 console.log(`strangerToken = ${token(stranger)}`)
-await closeDatabase()
+await mongoose.disconnect()
