@@ -1,68 +1,51 @@
 import { useState } from 'react'
 import PropTypes from 'prop-types'
+import { Link } from 'react-router-dom'
+import { api } from '../utils/api'
 
-function JoinSessionButton({ sessionId }) {
+function JoinSessionButton({ sessionId, full = false }) {
   const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
   const [joined, setJoined] = useState(false)
 
   async function handleJoin() {
-    const token = sessionStorage.getItem('token')
-
-    if (!token) {
-      setMessage('Please log in first.')
-      return
-    }
-
     setLoading(true)
-    setMessage('')
+    setError('')
 
     try {
-      const response = await fetch(
-        `/api/sessions/${sessionId}/register`,
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        }
-      )
-
-      if (response.status === 404) {
-        throw new Error('Registration endpoint or session not found')
-      }
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Registration failed')
-      }
-
-      setMessage(data.message)
+      await api(`/api/sessions/${sessionId}/register`, { method: 'POST', auth: true })
       setJoined(true)
     } catch (error) {
-      setMessage(error.message)
+      if (error.message.includes('already registered')) setJoined(true)
+      else setError(error.message)
     } finally {
       setLoading(false)
     }
   }
 
-  return (
-    <div>
-      <button
-        onClick={handleJoin}
-        disabled={loading || joined}
-      >
-        {loading ? 'Joining...' : joined ? 'Joined' : 'Join Session'}
-      </button>
+  if (joined) {
+    return (
+      <div className="card-action">
+        <p className="alert alert-success" role="status">
+          You are in! <Link to="/my-registrations">See the place</Link>
+        </p>
+      </div>
+    )
+  }
 
-      {message && <p role="status">{message}</p>}
+  return (
+    <div className="card-action">
+      <button className="btn btn-primary btn-block" onClick={handleJoin} disabled={loading || full}>
+        {full ? 'Session full' : loading ? 'Joining...' : 'Join session'}
+      </button>
+      {error && <p className="alert alert-error" role="alert">{error}</p>}
     </div>
   )
 }
 
 JoinSessionButton.propTypes = {
-  sessionId: PropTypes.string.isRequired
+  sessionId: PropTypes.string.isRequired,
+  full: PropTypes.bool
 }
 
 export default JoinSessionButton

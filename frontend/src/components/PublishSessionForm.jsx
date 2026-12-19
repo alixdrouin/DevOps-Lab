@@ -1,95 +1,130 @@
 import { useState } from 'react'
-import PropTypes from 'prop-types'
+import { useNavigate } from 'react-router-dom'
+import { api } from '../utils/api'
 
-function PublishSessionForm({ onCreated }) {
-  const [subject, setSubject] = useState('')
-  const [date, setDate] = useState('')
-  const [time, setTime] = useState('')
-  const [place, setPlace] = useState('')
-  const [maxSeats, setMaxSeats] = useState(5)
-  const [message, setMessage] = useState('')
+const LEVELS = ['', 'A1', 'A2', 'A3', 'A4', 'A5']
+
+function PublishSessionForm() {
+  const navigate = useNavigate()
+  const [form, setForm] = useState({
+    subject: '', topic: '', academicLevel: '', date: '', time: '', endTime: '',
+    mode: 'place', place: '', onlineLink: '', maxSeats: 5, description: ''
+  })
+  const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  function update(field) {
+    return event => setForm(previous => ({ ...previous, [field]: event.target.value }))
+  }
 
   async function handleSubmit(event) {
     event.preventDefault()
     setLoading(true)
-    setMessage('')
+    setError('')
+
+    const body = {
+      subject: form.subject,
+      date: form.date,
+      time: form.time,
+      maxSeats: Number(form.maxSeats)
+    }
+    if (form.topic) body.topic = form.topic
+    if (form.academicLevel) body.academicLevel = form.academicLevel
+    if (form.endTime) body.endTime = form.endTime
+    if (form.description) body.description = form.description
+    if (form.mode === 'place') body.place = form.place
+    else body.onlineLink = form.onlineLink
 
     try {
-      const response = await fetch('/api/sessions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + (sessionStorage.getItem('token') || '')
-        },
-        body: JSON.stringify({
-          subject,
-          date,
-          time,
-          place,
-          maxSeats: Number(maxSeats)
-        })
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Publication failed')
-      }
-
-      setMessage(data.message)
-      setSubject('')
-      setDate('')
-      setTime('')
-      setPlace('')
-      setMaxSeats(5)
-      onCreated()
+      await api('/api/sessions', { method: 'POST', body, auth: true })
+      navigate('/sessions')
     } catch (error) {
-      setMessage(error.message)
-    } finally {
+      setError(error.message)
       setLoading(false)
     }
   }
 
   return (
-    <section>
-      <h2>Publish a Study Session</h2>
+    <section className="narrow">
+      <div className="page-head">
+        <div>
+          <p className="eyebrow">Share what you know</p>
+          <h1>Publish a study session</h1>
+          <p className="muted">Students see the subject, date and seats. The place is only shown to those who join.</p>
+        </div>
+      </div>
 
-      <form onSubmit={handleSubmit}>
-        <label>Subject
-          <input value={subject} onChange={e => setSubject(e.target.value)} required />
+      <form className="form panel" onSubmit={handleSubmit}>
+        <div className="form-row">
+          <label>Subject
+            <input value={form.subject} onChange={update('subject')} placeholder="Maths" required />
+          </label>
+          <label>Level
+            <select value={form.academicLevel} onChange={update('academicLevel')}>
+              {LEVELS.map(level => <option key={level} value={level}>{level || 'Any level'}</option>)}
+            </select>
+          </label>
+        </div>
+
+        <label>Topic
+          <input value={form.topic} onChange={update('topic')} placeholder="Integrals before the exam" />
         </label>
 
-        <label>Date
-          <input type="date" value={date} onChange={e => setDate(e.target.value)} required />
-        </label>
+        <div className="form-row three">
+          <label>Date
+            <input type="date" value={form.date} onChange={update('date')} required />
+          </label>
+          <label>Start
+            <input type="time" value={form.time} onChange={update('time')} required />
+          </label>
+          <label>End
+            <input type="time" value={form.endTime} onChange={update('endTime')} />
+          </label>
+        </div>
 
-        <label>Time
-          <input type="time" value={time} onChange={e => setTime(e.target.value)} required />
-        </label>
+        <fieldset className="segmented">
+          <legend>Where?</legend>
+          <label className={form.mode === 'place' ? 'active' : ''}>
+            <input type="radio" name="mode" value="place" checked={form.mode === 'place'} onChange={update('mode')} />
+            In person
+          </label>
+          <label className={form.mode === 'online' ? 'active' : ''}>
+            <input type="radio" name="mode" value="online" checked={form.mode === 'online'} onChange={update('mode')} />
+            Online
+          </label>
+        </fieldset>
 
-        <label>Location
-          <input value={place} onChange={e => setPlace(e.target.value)} required />
-        </label>
+        {form.mode === 'place'
+          ? (
+            <label>Place
+              <input value={form.place} onChange={update('place')} placeholder="Pôle Léonard de Vinci, room L101" required />
+            </label>
+            )
+          : (
+            <label>Online link
+              <input type="url" value={form.onlineLink} onChange={update('onlineLink')} placeholder="https://teams.microsoft.com/..." required />
+            </label>
+            )}
 
         <label>Maximum seats
-          <input type="number" min="1" value={maxSeats} onChange={e => setMaxSeats(e.target.value)} required />
+          <input type="number" min="1" value={form.maxSeats} onChange={update('maxSeats')} required />
         </label>
 
-        <button type="submit" disabled={loading}>
-          {loading ? 'Publishing...' : 'Publish Session'}
-        </button>
-      </form>
+        <label>Description
+          <textarea rows="3" maxLength="500" value={form.description} onChange={update('description')} placeholder="What we will cover, what to bring..." />
+        </label>
 
-      <p role="status">{message}</p>
+        {error && <p className="alert alert-error" role="alert">{error}</p>}
+
+        <div className="form-actions">
+          <button type="button" className="btn btn-outline" onClick={() => navigate('/sessions')}>Back</button>
+          <button type="submit" className="btn btn-primary" disabled={loading}>
+            {loading ? 'Publishing...' : 'Publish session'}
+          </button>
+        </div>
+      </form>
     </section>
   )
 }
 
-PublishSessionForm.propTypes = {
-  onCreated: PropTypes.func.isRequired
-}
-
 export default PublishSessionForm
-
-
