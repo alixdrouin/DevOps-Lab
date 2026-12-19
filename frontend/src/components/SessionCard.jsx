@@ -5,14 +5,16 @@ import { getCurrentUserId } from '../utils/auth'
 
 const sessionCardPropTypes = {
   session: PropTypes.shape({
-    _id: PropTypes.string.isRequired,
+    id: PropTypes.string.isRequired,
     subject: PropTypes.string.isRequired,
     date: PropTypes.string.isRequired,
     time: PropTypes.string.isRequired,
-    place: PropTypes.string,
-    onlineLink: PropTypes.string,
-    tutorId: PropTypes.string,
-    maxSeats: PropTypes.number.isRequired
+    tutor: PropTypes.shape({
+      id: PropTypes.string,
+      name: PropTypes.string
+    }),
+    maxSeats: PropTypes.number.isRequired,
+    remainingSeats: PropTypes.number
   }).isRequired,
   onDeleted: PropTypes.func.isRequired
 }
@@ -28,23 +30,24 @@ function SessionCard({ session, onDeleted }) {
   }
 
   const userId = getCurrentUserId()
-  const isOwner = userId && userId === String(session.tutorId)
+  const isOwner = userId && userId === String(session.tutor?.id)
 
   return (
     <article className="session-card">
       <h2>{session.subject}</h2>
       <p>Date: {session.date}</p>
       <p>Time: {session.time}</p>
-      <p>Location: {session.place || 'Online'}</p>
-      <p>Maximum seats: {session.maxSeats}</p>
+      {session.tutor?.name && <p>Tutor: {session.tutor.name}</p>}
+      <p>Location: shared after registration</p>
+      <p>Seats left: {session.remainingSeats ?? session.maxSeats} / {session.maxSeats}</p>
 
       {isOwner ? (
         <DeleteSessionButton
-          sessionId={session._id}
+          sessionId={session.id}
           onDeleted={onDeleted}
         />
       ) : (
-        <JoinSessionButton sessionId={session._id} />
+        <JoinSessionButton sessionId={session.id} />
       )}
     </article>
   )

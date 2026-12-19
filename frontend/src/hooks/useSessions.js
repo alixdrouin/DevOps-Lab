@@ -17,7 +17,7 @@ export default function useSessions() {
 
     async function loadSessions() {
       try {
-        const response = await fetch('/api/sessions/upcoming', {
+        const response = await fetch('/api/sessions', {
           signal: controller.signal
         })
 
@@ -28,9 +28,8 @@ export default function useSessions() {
         const data = await response.json()
 
         if (!controller.signal.aborted) {
-          setSessions(
-            data.filter(session => session.status !== 'Cancelled')
-          )
+          // The API only returns upcoming sessions that are not cancelled
+          setSessions(data.sessions)
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -50,7 +49,7 @@ export default function useSessions() {
 
   function removeSession(sessionId) {
     setSessions(previous =>
-      previous.filter(session => session._id !== sessionId)
+      previous.filter(session => session.id !== sessionId)
     )
   }
 

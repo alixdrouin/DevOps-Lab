@@ -32,7 +32,7 @@ function SessionList() {
       ) : (
         sessions.map(session => (
           <SessionCard
-            key={session._id}
+            key={session.id}
             session={session}
             onDeleted={removeSession}
           />

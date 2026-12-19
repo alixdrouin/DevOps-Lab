@@ -1,5 +1,4 @@
 import 'dotenv/config'
-import mongoose from 'mongoose'
 import app from './app.js'
 import { connectDatabase } from './config/database.js'
 
@@ -7,9 +6,7 @@ const PORT = process.env.PORT || 3000
 
 async function startServer () {
   try {
-    // Mongoose (MVC models, Lab 7) and the native driver (routes not migrated yet) share MONGODB_URI
-    await mongoose.connect(process.env.MONGODB_URI)
-    console.log('[database] Mongoose connected')
+    // Lab 7: a single Mongoose connection for all the models
     await connectDatabase()
 
     app.listen(PORT, () => {

@@ -124,3 +124,85 @@ export async function cancelRegistrationByToken (token) {
   const { registration } = await findRegistrationByCancelToken(token)
   return cancelConfirmedRegistration(registration)
 }
+
+// STUD-14 - Register for a session (POST /api/sessions/:id/register)
+export async function registerForSession (sessionId, studentId, now = new Date()) {
+  const id = toObjectId(sessionId)
+  if (!id) throw new HttpError(400, 'Invalid session id')
+  const student = toObjectId(studentId)
+  if (!student) throw new HttpError(401, 'Invalid user')
+
+  const session = await Session.findById(id).lean()
+  if (!session) throw new HttpError(404, 'Session not found')
+  if (session.status === 'Cancelled') throw new HttpError(409, 'This session has been cancelled')
+  if (getSessionStart(session) <= now) throw new HttpError(409, 'This session has already started')
+  if (String(session.tutorId) === String(student)) {
+    throw new HttpError(403, 'You cannot register for your own session')
+  }
+
+  const already = await Registration.exists({ sessionId: id, studentId: student, status: 'Confirmed' })
+  if (already) throw new HttpError(409, 'You are already registered for this session')
+
+  const seats = await seatsInfo(session)
+  if (seats.remaining === 0) throw new HttpError(409, 'This session is full')
+
+  let registration
+  try {
+    registration = await Registration.create({ sessionId: id, studentId: student })
+  } catch (err) {
+    // Unique index: two requests at the same time for the same student
+    if (err.code === 11000) throw new HttpError(409, 'You are already registered for this session')
+    throw err
+  }
+
+  // STUD-21: confirmation email (a failure never cancels the registration)
+  const { email } = await notifyRegistrationConfirmed(registration._id)
+
+  return {
+    message: 'You are registered for this session',
+    registrationId: registration._id,
+    sessionId: id,
+    email,
+    seats: await seatsInfo(session)
+  }
+}
+
+// STUD-19 - My registrations (GET /api/my/registrations), split into upcoming and past
+export async function listMyRegistrations (studentId, now = new Date()) {
+  const student = toObjectId(studentId)
+  if (!student) throw new HttpError(401, 'Invalid user')
+
+  const registrations = await Registration
+    .find({ studentId: student, status: { $in: ['Confirmed', 'Completed'] } })
+    .sort({ registeredAt: -1 })
+    .lean()
+  const sessions = await Session.find({ _id: { $in: registrations.map((r) => r.sessionId) } }).lean()
+  const sessionById = new Map(sessions.map((s) => [String(s._id), s]))
+  const tutors = await User.find({ _id: { $in: sessions.map((s) => s.tutorId).filter(Boolean) } }).select('name').lean()
+  const tutorNames = new Map(tutors.map((t) => [String(t._id), t.name]))
+
+  const upcoming = []
+  const past = []
+  for (const r of registrations) {
+    const s = sessionById.get(String(r.sessionId))
+    if (!s) continue
+    // Registered: the student can now see the place and the online link
+    const item = {
+      _id: String(s._id),
+      registrationId: String(r._id),
+      status: r.status,
+      sessionStatus: s.status,
+      subject: s.subject,
+      date: s.date,
+      time: s.time,
+      endTime: s.endTime,
+      place: s.place,
+      onlineLink: s.onlineLink,
+      tutorName: tutorNames.get(String(s.tutorId)) ?? null
+    }
+    if (r.status === 'Confirmed' && getSessionStart(s) > now) upcoming.push(item)
+    else past.push(item)
+  }
+  upcoming.sort((a, b) => getSessionStart(a) - getSessionStart(b))
+  return { upcoming, past }
+}
