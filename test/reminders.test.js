@@ -1,50 +1,63 @@
+import express from 'express'
 import request from 'supertest'
-import app from '../src/app.js'
+import mongoose from 'mongoose'
+import { randomUUID } from 'node:crypto'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
+import User from '../src/models/User.js'
+import Session from '../src/models/Session.js'
+import remindersRouter from '../src/routes/auto/reminders.route.js'
 
-describe('STUD-22 - Reminder the day before', () => {
-  let sessionIds = []
+// Small app with only the reminders route
+const app = express()
+app.use(remindersRouter)
 
+const prefix = `stud22-test-${randomUUID()}-`
+let tutor
+let ids = {}
+
+describe('Reminders (STUD-22, integration)', () => {
   beforeAll(async () => {
-    await connectDatabase()
-    const db = getDatabase()
-    // A tutor and test sessions far in the future (so they don't mix with other tests)
-    const tutor = await db.collection('users').insertOne({ name: 'Tutor22', email: 'stud22-test-tutor@example.com', passwordHash: 'x', createdAt: new Date() })
-    const result = await db.collection('sessions').insertMany([
-      { tutorId: tutor.insertedId, subject: 'Maths', date: '2099-03-10', time: '14:00', status: 'Active', createdAt: new Date() },
-      { tutorId: tutor.insertedId, subject: 'Physics', date: '2099-03-10', time: '16:00', status: 'Cancelled', createdAt: new Date() },
-      { tutorId: tutor.insertedId, subject: 'English', date: '2099-03-11', time: '10:00', status: 'Active', createdAt: new Date() }
+    const uri = process.env.MONGODB_URI
+    // Protect the shared Atlas database
+    if (!uri || !uri.endsWith('/studymatch_test')) {
+      throw new Error('Tests must use studymatch_test')
+    }
+    await mongoose.connect(uri)
+
+    tutor = await User.create({ name: 'Tutor22', email: `${prefix}tutor@example.com`, passwordHash: 'x' })
+    // Test sessions far in the future, so they don't mix with other tests
+    const base = { tutorId: tutor._id, place: 'Room L201', maxSeats: 5 }
+    const [maths, physics, english] = await Session.create([
+      { ...base, subject: 'Maths', date: '2099-03-10', time: '14:00', status: 'Active' },
+      { ...base, subject: 'Physics', date: '2099-03-10', time: '16:00', status: 'Cancelled' },
+      { ...base, subject: 'English', date: '2099-03-11', time: '10:00', status: 'Active' }
     ])
-    sessionIds = Object.values(result.insertedIds)
-  })
+    ids = { maths: String(maths._id), physics: String(physics._id), english: String(english._id) }
+  }, 30000)
 
   afterAll(async () => {
-    const db = getDatabase()
-    await db.collection('sessions').deleteMany({ _id: { $in: sessionIds } })
-    await db.collection('users').deleteMany({ email: /^stud22-test-/ })
-    await closeDatabase()
+    await Session.deleteMany({ tutorId: tutor._id })
+    await User.deleteMany({ email: { $regex: `^${prefix}` } })
+    await mongoose.disconnect()
   })
 
-  it('returns the active session of tomorrow with the tutor name', async () => {
+  it('reminds the active session of tomorrow, with the tutor name', async () => {
     const res = await request(app).get('/api/reminders?today=2099-03-09')
     expect(res.status).toBe(200)
     expect(res.body.length).toBe(1)
-    expect(res.body[0].message).toContain('Maths')
+    expect(res.body[0].sessionId).toBe(ids.maths)
     expect(res.body[0].message).toContain('Tutor22')
   })
 
   it('does not remind a cancelled session', async () => {
     const res = await request(app).get('/api/reminders?today=2099-03-09')
-    const messages = res.body.map(r => r.message).join(' ')
-    expect(messages).not.toContain('Physics')
+    expect(res.body.map((r) => r.sessionId)).not.toContain(ids.physics)
   })
 
-  it('returns the session of the next day', async () => {
+  it('reminds the session of the next day', async () => {
     const res = await request(app).get('/api/reminders?today=2099-03-10')
     expect(res.status).toBe(200)
-    expect(res.body.length).toBe(1)
-    expect(res.body[0].message).toContain('English')
+    expect(res.body.map((r) => r.sessionId)).toEqual([ids.english])
   })
 
   it('returns an empty list when nothing is tomorrow', async () => {
