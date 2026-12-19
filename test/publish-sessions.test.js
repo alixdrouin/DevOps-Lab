@@ -1,7 +1,30 @@
 import request from 'supertest'
+import jwt from 'jsonwebtoken'
 import app from '../src/app.js'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
+import { connectDatabase, closeDatabase } from '../src/config/database.js'
+import User from '../src/models/User.js'
+import Session from '../src/models/Session.js'
+
+// The test database is shared with other test files: only our own data (@stud11-test.fr)
+const EMAIL = /@stud11-test\.fr$/
+const bearer = (id) => `Bearer ${jwt.sign({}, process.env.JWT_SECRET, { algorithm: 'HS256', subject: String(id), expiresIn: '1h' })}`
+let tutor
+
+async function cleanUp () {
+  const ids = await User.find({ email: EMAIL }).distinct('_id')
+  await Session.deleteMany({ tutorId: { $in: ids } })
+  await User.deleteMany({ _id: { $in: ids } })
+}
+
+const validSession = {
+  subject: 'STUD11_TEST_MATH',
+  date: '2099-12-10',
+  time: '14:00',
+  endTime: '16:00',
+  place: 'Room B12',
+  maxSeats: 5
+}
 
 describe('STUD-11 - Publish a study session', () => {
   beforeAll(async () => {
@@ -9,142 +32,74 @@ describe('STUD-11 - Publish a study session', () => {
     if (!process.env.MONGODB_URI?.endsWith('/studymatch_test')) {
       throw new Error('Tests must use studymatch_test')
     }
-
     await connectDatabase()
-  })
+    await cleanUp()
+    tutor = (await User.create({ name: 'Tutor11', email: 'tutor@stud11-test.fr', passwordHash: 'x' }))._id
+  }, 30000)
 
   afterAll(async () => {
-    // Remove only sessions created by STUD-11 tests
-    await getDatabase().collection('sessions').deleteMany({
-      subject: 'STUD11_TEST_MATH'
-    })
-
+    await cleanUp()
     await closeDatabase()
   })
 
-  it('publishes a study session and saves it in MongoDB', async () => {
-    const sessionData = {
-      subject: 'STUD11_TEST_MATH',
-      date: '2030-12-10',
-      time: '14:00',
-      place: 'Room B12',
-      maxSeats: 10
-    }
+  it('publishes a session for the logged-in tutor and saves it in MongoDB', async () => {
+    const res = await request(app).post('/api/sessions').set('Authorization', bearer(tutor)).send(validSession)
 
-    // Send a POST request to publish the session
-    const res = await request(app)
-      .post('/api/sessions')
-      .send(sessionData)
-
-    // Check the API response
     expect(res.status).toBe(201)
-    expect(res.body.message).toBe(
-      'Study session published successfully'
-    )
-    expect(res.body.session.subject).toBe('STUD11_TEST_MATH')
-    expect(res.body.session.maxSeats).toBe(10)
-    expect(res.body.session).toHaveProperty('id')
+    expect(res.body.message).toBe('Study session published successfully')
+    expect(res.body.session.tutorId).toBe(String(tutor))
+    expect(res.body.session.status).toBe('Active')
 
-    // Check that MongoDB really saved the session
-    const savedSession = await getDatabase()
-      .collection('sessions')
-      .findOne({ subject: 'STUD11_TEST_MATH' })
-
-    expect(savedSession).not.toBeNull()
-    expect(savedSession.place).toBe('Room B12')
-    expect(savedSession.maxSeats).toBe(10)
+    const saved = await Session.findById(res.body.session.id).lean()
+    expect(saved.subject).toBe('STUD11_TEST_MATH')
+    expect(String(saved.tutorId)).toBe(String(tutor))
   })
 
   it('shows a published session in the upcoming sessions list', async () => {
-    const sessionData = {
-      subject: 'STUD11_TEST_MATH',
-      date: '2030-12-15',
-      time: '10:00',
-      place: 'Room C15',
-      maxSeats: 15
-    }
+    const created = await request(app).post('/api/sessions').set('Authorization', bearer(tutor))
+      .send({ ...validSession, date: '2099-12-11' })
 
-    const created = await request(app)
-      .post('/api/sessions')
-      .send(sessionData)
-
-    expect(created.status).toBe(201)
-
-    const res = await request(app)
-      .get('/api/sessions/upcoming')
-
+    const res = await request(app).get('/api/sessions?date=2099-12-11')
     expect(res.status).toBe(200)
-    expect(Array.isArray(res.body)).toBe(true)
+    expect(res.body.sessions.map((s) => String(s.id))).toContain(created.body.session.id)
+  })
 
-    const publishedSession = res.body.find(
-      session => session._id === created.body.session.id
-    )
-
-    expect(publishedSession).toBeDefined()
-    expect(publishedSession.subject).toBe('STUD11_TEST_MATH')
-    expect(publishedSession.place).toBe('Room C15')
+  it('refuses to publish without being logged in', async () => {
+    const res = await request(app).post('/api/sessions').send(validSession)
+    expect(res.status).toBe(401)
   })
 
   it('rejects a session with a missing subject', async () => {
-    const res = await request(app)
-      .post('/api/sessions')
-      .send({
-        date: '2030-12-10',
-        time: '14:00',
-        place: 'Room B12',
-        maxSeats: 10
-      })
-
+    const res = await request(app).post('/api/sessions').set('Authorization', bearer(tutor))
+      .send({ ...validSession, subject: '' })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('Missing required fields')
   })
 
-  it('rejects a session in the past', async () => {
-    const res = await request(app)
-      .post('/api/sessions')
-      .send({
-        subject: 'Mathematics',
-        date: '2020-01-10',
-        time: '14:00',
-        place: 'Room B12',
-        maxSeats: 10
-      })
-
+  it('rejects a session without a place or an online link', async () => {
+    const res = await request(app).post('/api/sessions').set('Authorization', bearer(tutor))
+      .send({ ...validSession, place: '' })
     expect(res.status).toBe(400)
-    expect(res.body.error).toBe(
-      'Session date and time must be in the future'
-    )
+  })
+
+  it('rejects a session in the past', async () => {
+    const res = await request(app).post('/api/sessions').set('Authorization', bearer(tutor))
+      .send({ ...validSession, date: '2020-01-10' })
+    expect(res.status).toBe(400)
+    expect(res.body.error).toBe('Session date and time must be in the future')
   })
 
   it('rejects an invalid calendar date', async () => {
-    const res = await request(app)
-      .post('/api/sessions')
-      .send({
-        subject: 'Mathematics',
-        date: '2030-02-30',
-        time: '14:00',
-        place: 'Room B12',
-        maxSeats: 10
-      })
-
+    const res = await request(app).post('/api/sessions').set('Authorization', bearer(tutor))
+      .send({ ...validSession, date: '2099-02-31' })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('Invalid date or time format')
   })
 
   it('rejects a negative number of seats', async () => {
-    const res = await request(app)
-      .post('/api/sessions')
-      .send({
-        subject: 'Mathematics',
-        date: '2030-12-10',
-        time: '14:00',
-        place: 'Room B12',
-        maxSeats: -5
-      })
-
+    const res = await request(app).post('/api/sessions').set('Authorization', bearer(tutor))
+      .send({ ...validSession, maxSeats: -2 })
     expect(res.status).toBe(400)
-    expect(res.body.error).toBe(
-      'Maximum seats must be a positive integer'
-    )
+    expect(res.body.error).toBe('Maximum seats must be a positive integer')
   })
 })
