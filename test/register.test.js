@@ -2,7 +2,8 @@ import request from 'supertest'
 import app from '../src/app.js'
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { connectDatabase, getDatabase, closeDatabase } from '../src/config/database.js'
-
+import mongoose from 'mongoose'
+import User from '../src/models/User.js'
 describe('POST /api/auth/register', () => {
   beforeAll(async () => {
     if (!process.env.MONGODB_URI?.endsWith('/studymatch_test')) {
@@ -10,6 +11,8 @@ describe('POST /api/auth/register', () => {
     }
 
     await connectDatabase()
+    await mongoose.connect(process.env.MONGODB_URI)
+    await User.init()
     await getDatabase().collection('users').createIndex(
       { email: 1 },
       { unique: true }
@@ -26,6 +29,7 @@ describe('POST /api/auth/register', () => {
     await getDatabase().collection('users').deleteMany({
       email: /^stud6-test-/
     })
+    await mongoose.disconnect()
     await closeDatabase()
   })
 
