@@ -1,76 +1,56 @@
 import { useState } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
+import AuthLayout from '../pages/AuthLayout'
+import { api } from '../utils/api'
+import { isLoggedIn, saveLogin } from '../utils/auth'
 
 function LoginForm() {
+  const navigate = useNavigate()
+  const location = useLocation()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  if (isLoggedIn()) return <Navigate to="/sessions" replace />
 
   async function handleSubmit(event) {
     event.preventDefault()
     setLoading(true)
-    setMessage('')
     setError('')
 
     try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Login failed')
-      }
-
-      sessionStorage.setItem('token', data.token)
-      sessionStorage.setItem('userName', data.name)
-
-      setMessage('Welcome, ' + data.name)
-      setPassword('')
+      const data = await api('/api/auth/login', { method: 'POST', body: { email, password } })
+      saveLogin(data.token, data.name)
+      navigate(location.state?.from || '/sessions', { replace: true })
     } catch (error) {
       setError(error.message)
-    } finally {
       setLoading(false)
     }
   }
 
   return (
-    <section>
-      <h2>Log In</h2>
-
-      <form onSubmit={handleSubmit}>
+    <AuthLayout title="Welcome back" subtitle="Log in to find or publish study sessions.">
+      <form className="form" onSubmit={handleSubmit}>
         <label>
           Email
-          <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            required
-          />
+          <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@edu.devinci.fr" required />
         </label>
 
         <label>
           Password
-          <input
-            type="password"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-            required
-          />
+          <input type="password" value={password} onChange={e => setPassword(e.target.value)} required />
         </label>
 
-        <button type="submit" disabled={loading}>
-          {loading ? 'Logging in...' : 'Log In'}
+        {error && <p className="alert alert-error" role="alert">{error}</p>}
+
+        <button type="submit" className="btn btn-primary btn-block" disabled={loading}>
+          {loading ? 'Logging in...' : 'Log in'}
         </button>
       </form>
 
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
-    </section>
+      <p className="auth-switch">No account yet? <Link to="/register">Create one</Link></p>
+    </AuthLayout>
   )
 }
 

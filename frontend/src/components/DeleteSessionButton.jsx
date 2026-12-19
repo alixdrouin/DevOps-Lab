@@ -1,62 +1,32 @@
 import { useState } from 'react'
 import PropTypes from 'prop-types'
+import { api } from '../utils/api'
 
 function DeleteSessionButton({ sessionId, onDeleted }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
   async function handleDelete() {
-    const token = sessionStorage.getItem('token')
-
-    if (!token) {
-      setError('Please log in first.')
-      return
-    }
-
-    if (!window.confirm('Are you sure you want to cancel this session?')) {
-      return
-    }
+    if (!window.confirm('Cancel this session? Registered students will be notified.')) return
 
     setLoading(true)
     setError('')
 
     try {
-      const response = await fetch(`/api/sessions/${sessionId}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${token}`
-        }
-      })
-
-      if (response.status === 404) {
-        throw new Error('Session or DELETE endpoint not found')
-      }
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.error || 'Cancellation failed')
-      }
-
+      await api(`/api/sessions/${sessionId}`, { method: 'DELETE', auth: true })
       onDeleted(sessionId)
     } catch (error) {
       setError(error.message)
-    } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div>
-      <button
-        className="delete-button"
-        onClick={handleDelete}
-        disabled={loading}
-      >
-        {loading ? 'Cancelling...' : 'Cancel Session'}
+    <div className="card-action">
+      <button className="btn btn-danger btn-block" onClick={handleDelete} disabled={loading}>
+        {loading ? 'Cancelling...' : 'Cancel my session'}
       </button>
-
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="alert alert-error" role="alert">{error}</p>}
     </div>
   )
 }
