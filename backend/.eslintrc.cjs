@@ -1,6 +1,6 @@
 module.exports = {
   root: true,
-  ignorePatterns: ['frontend/**', 'coverage/**'],
+  ignorePatterns: ['coverage/**'],
   env: {
     node: true,
     es2022: true
